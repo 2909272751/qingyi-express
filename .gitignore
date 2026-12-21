@@ -1,0 +1,19 @@
+# build & caches
+.gradle/
+.gradle-home/
+.build-tmp/
+.build-home/
+.android-home/
+.scratch/
+.scratch-*
+app/build/
+build/
+local.properties
+*.log
+
+# local secrets / machine specific
+signing.properties
+keystore/
+data/
+node_modules/
+dist/

@@ -1,0 +1,45 @@
+package com.qingyi.express.refresh;
+
+import android.app.AlarmManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.os.Build;
+
+import com.qingyi.express.QingYiApp;
+import com.qingyi.express.core.Model.Config;
+
+/** 定时刷新调度：AlarmManager + BroadcastReceiver，进程被杀后也能由系统唤醒。 */
+public final class AlarmScheduler {
+    private AlarmScheduler() {
+    }
+
+    private static final int REQ_CODE = 4201;
+
+    public static PendingIntent pendingIntent(Context ctx) {
+        Intent i = new Intent(ctx, RefreshReceiver.class);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
+        return PendingIntent.getBroadcast(ctx, REQ_CODE, i, flags);
+    }
+
+    public static void schedule(Context ctx) {
+        QingYiApp app = QingYiApp.get();
+        if (app == null) return;
+        Config cfg = app.store.getConfig();
+        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+        PendingIntent pi = pendingIntent(ctx);
+        am.cancel(pi);
+        if (!cfg.autoRefreshEnabled) return;
+        long intervalMs = Math.max(10, cfg.autoRefreshMinutes) * 60_000L;
+        long triggerAt = System.currentTimeMillis() + intervalMs;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+            } else {
+                am.setInexactRepeating(AlarmManager.RTC_WAKEUP, triggerAt, intervalMs, pi);
+            }
+        } catch (SecurityException ignored) {
+        }
+    }
+}

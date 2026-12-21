@@ -1,0 +1,292 @@
+package com.qingyi.express.core;
+
+import com.qingyi.express.core.Model.PackageItem;
+import com.qingyi.express.core.Model.Status;
+import com.qingyi.express.core.Model.TrackEvent;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 菜鸟「我的快递」客户端（账号级聚合，按手机号返回名下全部包裹，无需单号）。
+ * 列表：mtop.cainiao.lpc.packageservice.querytaobaopackagelist（acs 网关）
+ * 取件码/驿站：mtop.cainiao.lpc.packageservice.queryPdsPackageDataList（h5api 网关，jsv 2.7.4）
+ */
+public final class CainiaoClient {
+    private CainiaoClient() {
+    }
+
+    public static final String API_LIST = "mtop.cainiao.lpc.packageservice.querytaobaopackagelist";
+    public static final String API_PDS = "mtop.cainiao.lpc.packageservice.queryPdsPackageDataList";
+
+    public static final class StationInfo {
+        public String code = "";
+        public String codeState = "none";
+        public String station = "";
+        public String tel = "";
+        public String hours = "";
+        public String status = "";
+        public String company = "";
+        public String detail = "";
+        public String time = "";
+        public boolean openBox;
+    }
+
+    public static final class SyncResult {
+        public boolean ok;
+        public boolean expired;
+        public String error = "";
+        public int total;
+        public List<PackageItem> packages = new ArrayList<>();
+        public Map<String, StationInfo> stations = new LinkedHashMap<>();
+        public String accountLabel = "";
+    }
+
+    /** 校验登录态并拉取全部包裹（含取件码） */
+    public static SyncResult syncAll(String cookieRaw, String accountLabel, boolean withCodes) {
+        SyncResult out = new SyncResult();
+        out.accountLabel = accountLabel == null ? "" : accountLabel;
+        Mtop.CookieJar jar = new Mtop.CookieJar(cookieRaw);
+        if (!jar.has("unb") && !jar.has("cookie2")) {
+            out.expired = true;
+            out.error = "登录态不完整（缺少 unb / cookie2），请重新扫码登录";
+            return out;
+        }
+        // 1) 包裹列表（分页）
+        List<Map<String, Object>> rawPackages = new ArrayList<>();
+        int page = 1;
+        int totalPage = 1;
+        String lastRet = "";
+        while (page <= Math.min(totalPage, 10)) {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("appName", "MYEXPRESS");
+            payload.put("needTemporality", "false");
+            payload.put("currentPage", String.valueOf(page));
+            payload.put("pageSize", "20");
+            Mtop.Result r = Mtop.call(jar, API_LIST, payload, Mtop.HOST_ACS, "2.6.1", Mtop.REFERER_GUOGUO);
+            lastRet = r.ret;
+            if (!r.success) {
+                out.expired = r.sessionExpired();
+                out.error = r.sessionExpired() ? "登录已过期，请重新扫码登录淘宝/菜鸟账号" : ("菜鸟接口返回：" + r.ret);
+                return out;
+            }
+            Map<String, Object> data = Json.map(r.json, "data");
+            for (Object o : Json.list(data, "packages")) rawPackages.add(Json.obj(o));
+            try {
+                totalPage = Integer.parseInt(Json.str(data, "totalPage"));
+            } catch (Exception e) {
+                totalPage = 1;
+            }
+            if (totalPage <= 0) totalPage = 1;
+            page++;
+            if (page <= Math.min(totalPage, 10)) sleep(350);
+        }
+        out.total = rawPackages.size();
+
+        // 2) 驿站/取件码（PDS 接口，失败不影响主列表）
+        if (withCodes) {
+            try {
+                out.stations = fetchStations(jar);
+            } catch (Exception ignored) {
+            }
+        }
+
+        // 3) 整形
+        java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+        for (Map<String, Object> p : rawPackages) {
+            PackageItem item = toItem(p, out.stations, out.accountLabel);
+            if (item != null) {
+                out.packages.add(item);
+                seen.add(item.trackingNumber);
+            }
+        }
+        // 4) 驿站直投的非淘包裹：PDS 里有、淘宝列表里没有的待取件，按运单号补入（否则会漏件）
+        for (Map.Entry<String, StationInfo> e : out.stations.entrySet()) {
+            String mailNo = e.getKey();
+            StationInfo st = e.getValue();
+            if (seen.contains(mailNo)) continue;
+            if (st.status == null || st.status.isEmpty()) continue;
+            PackageItem it = new PackageItem();
+            it.trackingNumber = mailNo;
+            String company = st.company == null ? "" : st.company;
+            it.carrierName = company.isEmpty() ? "未知承运商" : company;
+            it.carrierCode = Carriers.codeByName(company);
+            if (!it.carrierCode.isEmpty()) it.carrierName = Carriers.nameOf(it.carrierCode);
+            it.status = StatusMapper.mapCainiaoStatus(st.status);
+            it.source = "cainiao";
+            it.sourceLabel = "菜鸟账号";
+            it.fromCainiao = true;
+            it.accountLabel = accountLabel;
+            it.stationName = st.station;
+            it.stationPhone = st.tel;
+            it.stationHours = st.hours;
+            it.pickupCode = st.code;
+            it.pickupCodeState = st.codeState;
+            it.stationInAt = StatusMapper.parseTime(st.time);
+            String detail = st.detail == null || st.detail.isEmpty() ? StatusMapper.cainiaoStatusText(st.status) : st.detail;
+            List<TrackEvent> events = new ArrayList<>();
+            events.add(new TrackEvent(st.time, detail, null));
+            it.events = StatusMapper.normalizeEvents(events);
+            it.fetchedAt = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.CHINA).format(new java.util.Date());
+            it.updatedAt = it.fetchedAt;
+            out.packages.add(it);
+        }
+        out.ok = true;
+        return out;
+    }
+
+    private static PackageItem toItem(Map<String, Object> p, Map<String, StationInfo> stations, String account) {
+        String mailNo = Json.str(p, "mailNo").trim().toUpperCase();
+        if (mailNo.isEmpty()) return null;
+        PackageItem it = new PackageItem();
+        it.trackingNumber = mailNo;
+        String company = Json.str(p, "partnerName");
+        if (company.isEmpty()) company = Json.str(p, "cpName");
+        it.carrierName = company.isEmpty() ? "未知承运商" : company;
+        it.carrierCode = Carriers.codeByName(company);
+        if (!it.carrierCode.isEmpty() && Carriers.byCode(it.carrierCode) != null) {
+            it.carrierName = Carriers.nameOf(it.carrierCode);
+        }
+        String rawStatus = Json.str(p, "logisticsStatus");
+        it.status = StatusMapper.mapCainiaoStatus(rawStatus);
+        it.source = "cainiao";
+        it.sourceLabel = "菜鸟账号";
+        it.fromCainiao = true;
+        it.accountLabel = account;
+        // 商品标题
+        for (Object o : Json.list(p, "packageItem")) {
+            Map<String, Object> pi = Json.obj(o);
+            String title = Json.str(pi, "itemTitle");
+            if (!title.isEmpty()) {
+                it.title = title;
+                break;
+            }
+        }
+        String desc = Json.str(p, "logisticsStatusDesc");
+        if (desc.isEmpty()) desc = Json.str(p, "statusDesc");
+        String detail = Json.str(p, "lastLogisticDetail");
+        String modified = Json.str(p, "logisticsGmtModified");
+        if (modified.isEmpty()) modified = Json.str(p, "gmtModified");
+        String consign = Json.str(p, "consignDate");
+        String signed = Json.str(p, "signedDate");
+        it.courierPhone = Json.str(p, "postmanMobile");
+
+        // 驿站信息（PDS 合并）
+        StationInfo st = stations.get(mailNo);
+        if (st != null) {
+            it.stationName = st.station;
+            it.stationPhone = st.tel;
+            it.stationHours = st.hours;
+            it.pickupCode = st.code;
+            it.pickupCodeState = st.codeState;
+            if (it.status == Status.UNKNOWN && !st.status.isEmpty()) it.status = StatusMapper.mapCainiaoStatus(st.status);
+            if (it.carrierCode.isEmpty() && !st.company.isEmpty()) {
+                it.carrierCode = Carriers.codeByName(st.company);
+                if (it.carrierName.isEmpty() || "未知承运商".equals(it.carrierName)) it.carrierName = st.company;
+            }
+            if (it.title.isEmpty()) it.title = "";
+            if (st.detail != null && !st.detail.isEmpty() && detail.isEmpty()) detail = st.detail;
+            if (!st.time.isEmpty()) modified = st.time;
+            if (it.status == Status.PICKUP || it.status == Status.OUT_FOR_DELIVERY) {
+                it.stationInAt = StatusMapper.parseTime(modified);
+            }
+        }
+        // 最新描述兜底
+        if (detail.isEmpty()) detail = desc;
+        if (detail.isEmpty()) detail = StatusMapper.cainiaoStatusText(rawStatus);
+
+        // 事件：列表接口只给最后一条描述；把关键时间节点也补成事件
+        List<TrackEvent> events = new ArrayList<>();
+        if (!signed.isEmpty()) events.add(new TrackEvent(signed, "快件已签收", null));
+        if (!modified.isEmpty() && !detail.isEmpty()) events.add(new TrackEvent(modified, detail, null));
+        else if (!consign.isEmpty()) events.add(new TrackEvent(consign, "快件已揽收", null));
+        it.events = StatusMapper.normalizeEvents(events);
+        if (it.events.isEmpty() && !detail.isEmpty()) {
+            it.events.add(new TrackEvent(modified, detail, null));
+        }
+        String now = StatusMapper.normalizeTime(java.text.DateFormat.getDateTimeInstance().format(new java.util.Date()));
+        // 统一用 yyyy-MM-dd HH:mm:ss
+        java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.CHINA);
+        it.fetchedAt = fmt.format(new java.util.Date());
+        if (modified.isEmpty()) modified = it.fetchedAt;
+        it.updatedAt = StatusMapper.normalizeTime(modified);
+        return it;
+    }
+
+    private static Map<String, StationInfo> fetchStations(Mtop.CookieJar jar) {
+        Map<String, StationInfo> out = new LinkedHashMap<>();
+        int page = 1;
+        int pageSize = 50;
+        while (page <= 10) {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("pageSize", pageSize);
+            payload.put("currentPage", page);
+            payload.put("needTemporality", Boolean.FALSE);
+            payload.put("needDynInfo", "{'needFindTemporality':true,'needAppointment':true}");
+            Mtop.Result r = Mtop.call(jar, API_PDS, payload, Mtop.HOST_H5, "2.7.4", Mtop.REFERER_H5);
+            if (!r.success) break;
+            Map<String, Object> data = Json.map(r.json, "data");
+            Map<String, Object> inner = data.get("data") instanceof Map ? Json.obj(data.get("data")) : data;
+            List<Object> pkgs = Json.list(inner, "packages");
+            if (pkgs.isEmpty()) break;
+            for (Object o : pkgs) {
+                Map<String, Object> p = Json.obj(o);
+                String mail = Json.str(p, "mailNo").trim().toUpperCase();
+                if (mail.isEmpty()) continue;
+                Map<String, Object> st = Json.map(p, "packageStation");
+                StationInfo info = new StationInfo();
+                String rawCode = Json.str(st, "authCode").trim();
+                info.code = rawCode;
+                info.codeState = "ok";
+                if (rawCode.isEmpty() || "needSms".equals(rawCode) || "needCode".equals(rawCode)) {
+                    info.code = "";
+                    if ("needSms".equals(rawCode) || "needCode".equals(rawCode)) info.codeState = "needSms";
+                    else if (Json.bool(st, "canOpenBox", false) || ("false".equals(Json.str(st, "showAuthCode")) && !Json.str(st, "showAuthCode").isEmpty())) info.codeState = "openBox";
+                    else info.codeState = "none";
+                }
+                info.station = Json.str(st, "stationName");
+                info.tel = Json.str(st, "mobile");
+                info.hours = Json.str(st, "officeTime");
+                info.openBox = Json.bool(st, "canOpenBox", false);
+                info.status = Json.str(p, "logisticsStatus");
+                info.company = Json.str(p, "partnerName");
+                info.detail = Json.str(p, "lastLogisticDetail");
+                info.time = Json.str(p, "deliveryDate");
+                if (info.time.isEmpty()) info.time = Json.str(p, "logisticsGmtModified");
+                out.put(mail, info);
+            }
+            int total = 0;
+            try {
+                total = Integer.parseInt(Json.str(inner, "totalPage"));
+            } catch (Exception ignored) {
+            }
+            if ((total > 0 && page >= total) || pkgs.size() < pageSize) break;
+            page++;
+            sleep(350);
+        }
+        return out;
+    }
+
+    /** 轻量校验登录态（只拉第一页） */
+    public static Mtop.Result check(String cookieRaw) {
+        Mtop.CookieJar jar = new Mtop.CookieJar(cookieRaw);
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("appName", "MYEXPRESS");
+        payload.put("needTemporality", "false");
+        payload.put("currentPage", "1");
+        payload.put("pageSize", "5");
+        return Mtop.call(jar, API_LIST, payload, Mtop.HOST_ACS, "2.6.1", Mtop.REFERER_GUOGUO);
+    }
+
+    /** 仅供测试：缩短分页间隔，避免模拟网关测试耗时过长 */
+    public static volatile boolean fastModeForTest = false;
+
+    private static void sleep(long ms) {
+        try {
+            Thread.sleep(fastModeForTest ? Math.min(ms, 10) : ms);
+        } catch (InterruptedException ignored) {
+        }
+    }
+}

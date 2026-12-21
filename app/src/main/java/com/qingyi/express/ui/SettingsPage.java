@@ -1,0 +1,488 @@
+package com.qingyi.express.ui;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Build;
+import android.provider.Settings;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import com.qingyi.express.MainActivity;
+import com.qingyi.express.QingYiApp;
+import com.qingyi.express.R;
+import com.qingyi.express.core.Model.Config;
+
+/** 设置页：自动识别（菜鸟账号/通知/短信）、数据源密钥、查询偏好、主题。 */
+public class SettingsPage {
+    public interface Host {
+        void closeSettings();
+        void openLogin();
+        void toggleTheme();
+    }
+
+    private final Activity activity;
+    private final Host host;
+    private final LinearLayout root;
+    private final LinearLayout content;
+    private Config cfg;
+
+    public SettingsPage(Activity activity, Host host) {
+        this.activity = activity;
+        this.host = host;
+        root = Ui.column(activity);
+        root.setBackgroundColor(Ui.bg());
+        root.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        LinearLayout top = Ui.row(activity);
+        top.setPadding(Ui.dpi(activity, 8), Ui.dpi(activity, 10), Ui.dpi(activity, 14), Ui.dpi(activity, 6));
+        LinearLayout back = Ui.row(activity);
+        back.setPadding(Ui.dpi(activity, 8), Ui.dpi(activity, 8), Ui.dpi(activity, 8), Ui.dpi(activity, 8));
+        back.setBackground(Ui.rippleRound(0x00000000, Ui.dp(activity, 12)));
+        back.addView(Icons.view(activity, R.drawable.ic_back, Ui.ink(), 21));
+        back.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                host.closeSettings();
+            }
+        });
+        top.addView(back);
+        TextView title = Ui.text(activity, "设置", 16, Ui.ink(), true);
+        title.setPadding(Ui.dpi(activity, 4), 0, 0, 0);
+        top.addView(title, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        root.addView(top);
+
+        ScrollView scroll = new ScrollView(activity);
+        scroll.setVerticalScrollBarEnabled(false);
+        content = Ui.column(activity);
+        content.setPadding(Ui.dpi(activity, 14), Ui.dpi(activity, 4), Ui.dpi(activity, 14), Ui.dpi(activity, 30));
+        scroll.addView(content, new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(scroll, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+    }
+
+    public View getView() {
+        return root;
+    }
+
+    public void refresh() {
+        rebuild();
+    }
+
+    private void rebuild() {
+        content.removeAllViews();
+        final QingYiApp app = QingYiApp.get();
+        cfg = app.store.getConfig();
+
+        // ===== 自动识别 =====
+        content.addView(sectionLabel("自动识别（无需输入单号）"));
+        LinearLayout cap = card();
+        boolean loggedIn = !cfg.cainiaoCookie.isEmpty();
+        boolean notif = MainActivity.isNotificationListenerEnabled(activity);
+        cap.addView(settingRow("菜鸟 / 淘宝账号", loggedIn ? "已登录" + (cfg.cainiaoAccount.isEmpty() ? "" : " · " + cfg.cainiaoAccount) : "未登录 · 按手机号同步名下全部包裹", R.drawable.ic_qr, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                host.openLogin();
+            }
+        }));
+        cap.addView(divider());
+        cap.addView(settingRow("通知使用权", notif ? "已开启 · 自动识别购物 App 物流通知" : "未开启 · 淘宝/京东/拼多多/抖音/菜鸟等通知自动入库", R.drawable.ic_bell, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                MainActivity.openNotificationAccess(activity);
+            }
+        }));
+        cap.addView(divider());
+        cap.addView(switchRow("自动识别通知", "监听购物、物流、驿站类 App 的通知并提取单号/取件码", cfg.captureNotifications, new ToggleListener() {
+            @Override
+            public void onToggle(boolean v) {
+                cfg.captureNotifications = v;
+                app.saveConfig(cfg);
+            }
+        }));
+        cap.addView(divider());
+        cap.addView(switchRow("自动识别短信", "从快递短信中提取单号/取件码/驿站（需授予短信权限）", cfg.captureSms, new ToggleListener() {
+            @Override
+            public void onToggle(boolean v) {
+                cfg.captureSms = v;
+                app.saveConfig(cfg);
+                if (v) MainActivity.requestSmsPermission(activity);
+            }
+        }));
+        content.addView(cap);
+        TextView capHint = Ui.text(activity, "原理：菜鸟没有面向个人的开放接口，轻驿通过你登录的淘宝/菜鸟账号调用菜鸟 H5 接口拉取名下包裹；购物 App 的通知与快递短信由系统权限自动捕获。所有数据只保存在本机。", 11.5f, Ui.ink3(), false);
+        capHint.setPadding(Ui.dpi(activity, 6), Ui.dpi(activity, 6), Ui.dpi(activity, 6), 0);
+        capHint.setLineSpacing(0, 1.25f);
+        content.addView(capHint);
+
+        // ===== 提醒 =====
+        content.addView(sectionLabel("提醒"));
+        LinearLayout notify = card();
+        notify.addView(switchRow("状态提醒", "包裹状态变化时发送系统通知", cfg.notifyEnabled, new ToggleListener() {
+            @Override
+            public void onToggle(boolean v) {
+                cfg.notifyEnabled = v;
+                app.saveConfig(cfg);
+                if (v) MainActivity.requestNotificationPermission(activity);
+            }
+        }));
+        notify.addView(divider());
+        notify.addView(switchRow("到站取件提醒", "到达驿站/快递柜时高优先级提醒（含取件码）", cfg.notifyPickup, new ToggleListener() {
+            @Override
+            public void onToggle(boolean v) {
+                cfg.notifyPickup = v;
+                app.saveConfig(cfg);
+            }
+        }));
+        notify.addView(divider());
+        notify.addView(switchRow("运输/派送提醒", "已揽收、派送中时提醒", cfg.notifyTransit, new ToggleListener() {
+            @Override
+            public void onToggle(boolean v) {
+                cfg.notifyTransit = v;
+                app.saveConfig(cfg);
+            }
+        }));
+        notify.addView(divider());
+        notify.addView(switchRow("签收提醒", "已签收时提醒", cfg.notifyDelivered, new ToggleListener() {
+            @Override
+            public void onToggle(boolean v) {
+                cfg.notifyDelivered = v;
+                app.saveConfig(cfg);
+            }
+        }));
+        content.addView(notify);
+
+        // ===== 查询与刷新 =====
+        content.addView(sectionLabel("查询与刷新"));
+        LinearLayout pref = card();
+        pref.addView(switchRow("定时自动刷新", "后台定期同步菜鸟账号并刷新在途包裹", cfg.autoRefreshEnabled, new ToggleListener() {
+            @Override
+            public void onToggle(boolean v) {
+                cfg.autoRefreshEnabled = v;
+                app.saveConfig(cfg);
+            }
+        }));
+        pref.addView(divider());
+        pref.addView(switchRow("快递100 公共源", "未配置官方密钥时用于轨迹查询与单号识别；关闭后仅用官方接口", cfg.publicEnabled, new ToggleListener() {
+            @Override
+            public void onToggle(boolean v) {
+                cfg.publicEnabled = v;
+                app.saveConfig(cfg);
+            }
+        }));
+        pref.addView(divider());
+        final String[] intervals = {"10 分钟", "15 分钟", "30 分钟", "60 分钟", "120 分钟", "240 分钟"};
+        final int[] mins = {10, 15, 30, 60, 120, 240};
+        int idx = 2;
+        for (int i = 0; i < mins.length; i++) if (mins[i] == cfg.autoRefreshMinutes) idx = i;
+        pref.addView(choiceRow("刷新间隔", "过于频繁可能触发数据源限流，建议 30 分钟以上", intervals, idx, new ChoiceListener() {
+            @Override
+            public void onChoice(int i) {
+                cfg.autoRefreshMinutes = mins[i];
+                app.saveConfig(cfg);
+                rebuild();
+            }
+        }));
+        content.addView(pref);
+
+        // ===== 数据源 =====
+        content.addView(sectionLabel("轨迹数据源（选填，配置后更稳定）"));
+        LinearLayout keys = card();
+        boolean k100 = !cfg.kuaidi100Key.isEmpty() && !cfg.kuaidi100Customer.isEmpty();
+        boolean kdn = !cfg.kdniaoId.isEmpty() && !cfg.kdniaoKey.isEmpty();
+        keys.addView(settingRow("快递100 企业版", k100 ? "已配置 · 作为第一优先数据源" : "未配置 · 点击填写授权 Key 与 Customer", R.drawable.ic_lock, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                editKuaidi100();
+            }
+        }));
+        keys.addView(divider());
+        keys.addView(settingRow("快递鸟", kdn ? "已配置 · 作为第二优先数据源" : "未配置 · 点击填写 EBusinessID 与 ApiKey", R.drawable.ic_shield, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                editKdniao();
+            }
+        }));
+        content.addView(keys);
+        TextView kHint = Ui.text(activity, "数据源顺序：快递100 企业版 → 快递鸟 → 快递100 公共源。官方接口需要到对应平台注册获取密钥，适合长期/商用。", 11.5f, Ui.ink3(), false);
+        kHint.setPadding(Ui.dpi(activity, 6), Ui.dpi(activity, 6), Ui.dpi(activity, 6), 0);
+        kHint.setLineSpacing(0, 1.25f);
+        content.addView(kHint);
+
+        // ===== 外观 =====
+        content.addView(sectionLabel("外观"));
+        LinearLayout theme = card();
+        theme.addView(settingRow("深色模式", Ui.dark ? "已开启" : "已关闭", R.drawable.ic_settings, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                host.toggleTheme();
+            }
+        }));
+        content.addView(theme);
+
+        // ===== 关于 =====
+        content.addView(sectionLabel("关于"));
+        LinearLayout about = card();
+        about.addView(infoRow("版本", "轻驿 1.0.0（Android）"));
+        about.addView(divider());
+        about.addView(infoRow("数据存储", "全部保存在本机 App 私有目录，不上传任何服务器"));
+        about.addView(divider());
+        about.addView(infoRow("支持承运商", com.qingyi.express.core.Carriers.ALL.size() + " 家"));
+        content.addView(about);
+
+        // 手动添加演示单号入口
+        TextView demo = Ui.text(activity, "体验：在首页输入 DEMO20261221 可查看演示轨迹", 11.5f, Ui.ink3(), false);
+        demo.setGravity(Gravity.CENTER);
+        demo.setPadding(0, Ui.dpi(activity, 16), 0, 0);
+        content.addView(demo);
+    }
+
+    // ---------- 弹窗编辑密钥 ----------
+
+    private void editKuaidi100() {
+        LinearLayout box = Ui.column(activity);
+        box.setPadding(Ui.dpi(activity, 20), Ui.dpi(activity, 8), Ui.dpi(activity, 20), 0);
+        final EditText key = field("授权 Key", cfg.kuaidi100Key);
+        final EditText customer = field("Customer", cfg.kuaidi100Customer);
+        box.addView(Ui.text(activity, "授权 Key", 12, Ui.ink2(), false));
+        box.addView(key);
+        TextView l2 = Ui.text(activity, "Customer", 12, Ui.ink2(), false);
+        l2.setPadding(0, Ui.dpi(activity, 10), 0, 0);
+        box.addView(l2);
+        box.addView(customer);
+        new android.app.AlertDialog.Builder(activity)
+                .setTitle("快递100 企业版")
+                .setView(box)
+                .setPositiveButton("保存", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        cfg.kuaidi100Key = key.getText().toString().trim();
+                        cfg.kuaidi100Customer = customer.getText().toString().trim();
+                        QingYiApp.get().saveConfig(cfg);
+                        Toast.makeText(activity, cfg.kuaidi100Key.isEmpty() ? "已清除" : "已保存", Toast.LENGTH_SHORT).show();
+                        rebuild();
+                    }
+                })
+                .setNeutralButton("清除", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        cfg.kuaidi100Key = "";
+                        cfg.kuaidi100Customer = "";
+                        QingYiApp.get().saveConfig(cfg);
+                        rebuild();
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void editKdniao() {
+        LinearLayout box = Ui.column(activity);
+        box.setPadding(Ui.dpi(activity, 20), Ui.dpi(activity, 8), Ui.dpi(activity, 20), 0);
+        final EditText id = field("EBusinessID", cfg.kdniaoId);
+        final EditText key = field("ApiKey", cfg.kdniaoKey);
+        box.addView(Ui.text(activity, "用户 ID（EBusinessID）", 12, Ui.ink2(), false));
+        box.addView(id);
+        TextView l2 = Ui.text(activity, "ApiKey", 12, Ui.ink2(), false);
+        l2.setPadding(0, Ui.dpi(activity, 10), 0, 0);
+        box.addView(l2);
+        box.addView(key);
+        new android.app.AlertDialog.Builder(activity)
+                .setTitle("快递鸟")
+                .setView(box)
+                .setPositiveButton("保存", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        cfg.kdniaoId = id.getText().toString().trim();
+                        cfg.kdniaoKey = key.getText().toString().trim();
+                        QingYiApp.get().saveConfig(cfg);
+                        Toast.makeText(activity, cfg.kdniaoId.isEmpty() ? "已清除" : "已保存", Toast.LENGTH_SHORT).show();
+                        rebuild();
+                    }
+                })
+                .setNeutralButton("清除", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        cfg.kdniaoId = "";
+                        cfg.kdniaoKey = "";
+                        QingYiApp.get().saveConfig(cfg);
+                        rebuild();
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private EditText field(String hint, String value) {
+        EditText e = new EditText(activity);
+        e.setHint(hint);
+        e.setText(value);
+        e.setSingleLine(true);
+        e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        e.setTextSize(13);
+        e.setTextColor(Ui.ink());
+        e.setHintTextColor(Ui.ink3());
+        e.setBackground(Ui.stroke(Ui.surface2(), Ui.line(), 1, Ui.dp(activity, 10)));
+        e.setPadding(Ui.dpi(activity, 10), Ui.dpi(activity, 8), Ui.dpi(activity, 10), Ui.dpi(activity, 8));
+        return e;
+    }
+
+    // ---------- 视图构件 ----------
+
+    private interface ToggleListener {
+        void onToggle(boolean v);
+    }
+
+    private interface ChoiceListener {
+        void onChoice(int index);
+    }
+
+    private TextView sectionLabel(String s) {
+        TextView tv = Ui.text(activity, s, 12.5f, Ui.ink2(), true);
+        tv.setPadding(Ui.dpi(activity, 6), Ui.dpi(activity, 16), 0, Ui.dpi(activity, 6));
+        return tv;
+    }
+
+    private LinearLayout card() {
+        LinearLayout c = Ui.column(activity);
+        c.setBackground(Ui.round(Ui.surface(), Ui.dp(activity, 18)));
+        c.setPadding(Ui.dpi(activity, 14), Ui.dpi(activity, 2), Ui.dpi(activity, 14), Ui.dpi(activity, 2));
+        return c;
+    }
+
+    private View divider() {
+        View v = new View(activity);
+        v.setBackgroundColor(Ui.line());
+        v.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1));
+        return v;
+    }
+
+    private View settingRow(String title, String sub, int icon, View.OnClickListener l) {
+        LinearLayout row = Ui.row(activity);
+        row.setPadding(0, Ui.dpi(activity, 12), 0, Ui.dpi(activity, 12));
+        row.setBackground(Ui.rippleRound(0x00000000, Ui.dp(activity, 12)));
+        LinearLayout iconBox = new LinearLayout(activity);
+        iconBox.setGravity(Gravity.CENTER);
+        iconBox.setBackground(Ui.round(Ui.jadeSoft(), Ui.dp(activity, 10)));
+        iconBox.addView(Icons.view(activity, icon, Ui.jade(), 17));
+        row.addView(iconBox, Ui.lp(Ui.dpi(activity, 34), Ui.dpi(activity, 34)));
+        LinearLayout col = Ui.column(activity);
+        col.setPadding(Ui.dpi(activity, 11), 0, Ui.dpi(activity, 6), 0);
+        col.addView(Ui.text(activity, title, 13.5f, Ui.ink(), true));
+        TextView s = Ui.text(activity, sub, 11.5f, Ui.ink2(), false);
+        s.setPadding(0, Ui.dpi(activity, 2), 0, 0);
+        col.addView(s);
+        row.addView(col, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        row.addView(Icons.view(activity, R.drawable.ic_chevron_right, Ui.ink3(), 18));
+        row.setOnClickListener(l);
+        return row;
+    }
+
+    private View infoRow(String k, String v) {
+        LinearLayout row = Ui.row(activity);
+        row.setGravity(Gravity.TOP);
+        row.setPadding(0, Ui.dpi(activity, 11), 0, Ui.dpi(activity, 11));
+        row.addView(Ui.text(activity, k, 13, Ui.ink(), false));
+        TextView vt = Ui.text(activity, v, 12, Ui.ink2(), false);
+        vt.setGravity(Gravity.END);
+        row.addView(vt, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        return row;
+    }
+
+    private View switchRow(String title, String sub, boolean checked, final ToggleListener l) {
+        LinearLayout row = Ui.row(activity);
+        row.setPadding(0, Ui.dpi(activity, 12), 0, Ui.dpi(activity, 12));
+        LinearLayout col = Ui.column(activity);
+        col.addView(Ui.text(activity, title, 13.5f, Ui.ink(), true));
+        TextView s = Ui.text(activity, sub, 11.5f, Ui.ink2(), false);
+        s.setPadding(0, Ui.dpi(activity, 2), 0, 0);
+        col.addView(s);
+        row.addView(col, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        final boolean[] state = {checked};
+        final SwitchView sw = new SwitchView(activity, checked);
+        row.addView(sw, Ui.lp(Ui.dpi(activity, 46), Ui.dpi(activity, 26)));
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                state[0] = !state[0];
+                sw.setChecked(state[0]);
+                l.onToggle(state[0]);
+                rebuild();
+            }
+        });
+        return row;
+    }
+
+    /** 自绘开关：轨道 + 滑块，避免依赖系统 Switch 的主题差异 */
+    private static final class SwitchView extends View {
+        private boolean checked;
+        private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final float density;
+
+        SwitchView(Activity c, boolean checked) {
+            super(c);
+            this.checked = checked;
+            this.density = c.getResources().getDisplayMetrics().density;
+            setContentDescription(checked ? "已开启" : "已关闭");
+        }
+
+        void setChecked(boolean v) {
+            checked = v;
+            setContentDescription(v ? "已开启" : "已关闭");
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(android.graphics.Canvas canvas) {
+            float w = getWidth();
+            float h = getHeight();
+            float r = h / 2f;
+            paint.setColor(checked ? Ui.jade() : Ui.lineStrong());
+            canvas.drawRoundRect(0, 0, w, h, r, r, paint);
+            float knobR = r - 2.5f * density;
+            float cx = checked ? w - r : r;
+            paint.setColor(0xFFFFFFFF);
+            canvas.drawCircle(cx, r, knobR, paint);
+        }
+    }
+
+    private View choiceRow(String title, String sub, final String[] options, int selected, final ChoiceListener l) {
+        LinearLayout col = Ui.column(activity);
+        col.setPadding(0, Ui.dpi(activity, 12), 0, Ui.dpi(activity, 12));
+        col.addView(Ui.text(activity, title, 13.5f, Ui.ink(), true));
+        TextView s = Ui.text(activity, sub, 11.5f, Ui.ink2(), false);
+        s.setPadding(0, Ui.dpi(activity, 2), 0, Ui.dpi(activity, 8));
+        col.addView(s);
+        LinearLayout opts = null;
+        for (int i = 0; i < options.length; i++) {
+            if (i % 3 == 0) {
+                opts = Ui.row(activity);
+                if (i > 0) opts.setPadding(0, Ui.dpi(activity, 6), 0, 0);
+                col.addView(opts);
+            }
+            final int idx = i;
+            TextView chip = Ui.text(activity, options[i], 12, i == selected ? 0xFFFFFFFF : Ui.ink2(), i == selected);
+            chip.setGravity(Gravity.CENTER);
+            chip.setSingleLine(true);
+            chip.setPadding(Ui.dpi(activity, 4), Ui.dpi(activity, 7), Ui.dpi(activity, 4), Ui.dpi(activity, 7));
+            chip.setBackground(Ui.round(i == selected ? Ui.jade() : Ui.surface2(), Ui.dp(activity, 10)));
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    l.onChoice(idx);
+                }
+            });
+            LinearLayout.LayoutParams lp = Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+            lp.leftMargin = Ui.dpi(activity, 3);
+            lp.rightMargin = Ui.dpi(activity, 3);
+            opts.addView(chip, lp);
+        }
+        return col;
+    }
+}

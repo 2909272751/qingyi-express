@@ -1,0 +1,61 @@
+plugins {
+    id "com.android.application"
+}
+
+def signingProps = new Properties()
+def signingPropsFile = rootProject.file("signing.properties")
+if (signingPropsFile.exists()) {
+    signingPropsFile.withInputStream { signingProps.load(it) }
+}
+def hasReleaseSigning = signingPropsFile.exists() && signingProps["storeFile"] && rootProject.file(signingProps["storeFile"]).exists()
+
+android {
+    namespace "com.qingyi.express"
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.qingyi.express"
+        minSdk 23
+        targetSdk 34
+        versionCode 1
+        versionName "1.0.0"
+    }
+
+    signingConfigs {
+        release {
+            if (hasReleaseSigning) {
+                storeFile rootProject.file(signingProps["storeFile"])
+                storePassword signingProps["storePassword"]
+                keyAlias signingProps["keyAlias"]
+                keyPassword signingProps["keyPassword"]
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            minifyEnabled false
+            // 有发布签名时 debug 包也用同一 keystore（避免部分机器上默认 debug keystore 目录不可写）
+            if (hasReleaseSigning) signingConfig signingConfigs.release
+        }
+        release {
+            minifyEnabled false
+            if (hasReleaseSigning) signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+dependencies {
+    implementation "androidx.core:core:1.13.1"
+    implementation "androidx.recyclerview:recyclerview:1.3.2"
+}
