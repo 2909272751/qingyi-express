@@ -360,8 +360,12 @@ public final class XiaomiExpressClient {
     }
 
     /**
-     * 第 2 步：轮询扫码状态（lp 是长轮询地址：未确认时请求会挂起直到超时，超时视为仍在等待）。
-     * 小米返回码：code=0 表示已确认（带 location/nonce/ssecurity）；70031 二维码过期；70032 已取消。
+     * 第 2 步：轮询扫码状态。
+     * lp 是长轮询地址：未确认时请求会挂起，直到扫码确认或 5 分钟超时（服务端超时返回 70031/过期）。
+     * 关键点：
+     *  - 客户端每次请求只等 25 秒，读超时只代表"还没人确认"，继续下一次长轮询即可，不能判为过期；
+     *  - 只有服务端明确返回过期（code 70031 / 描述含 expired/过期/失效）或取消（70032）才结束；
+     *  - 确认成功时返回 code=0 + location（回调 api.assistant.miui.com/sts）+ nonce/ssecurity/cUserId。
      */
     public static QrPoll pollQr(QrChallenge ch) {
         QrPoll out = new QrPoll();
@@ -373,7 +377,12 @@ public final class XiaomiExpressClient {
         try {
             Map<String, String> h = new LinkedHashMap<>();
             h.put("Accept", "application/json,text/plain,*/*");
+            h.put("Cookie", ch.jar.toHeader());
             Http.Response r = Http.get(ch.pollUrl, h, 25000);
+            if (r.code == 429) {
+                out.state = "NEW";
+                return out;
+            }
             Map<String, Object> d = Json.parseObject(stripPrefix(r.body));
             String code = Json.str(d, "code");
             if ("70031".equals(code)) {
@@ -386,10 +395,9 @@ public final class XiaomiExpressClient {
                 out.message = "已在手机上取消";
                 return out;
             }
-            if ("0".equals(code)) {
-                String callback = Json.str(d, "location");
-                if (!callback.startsWith("https://") || !callback.contains("/sts")) {
-                    // 0 但还没有回调地址：仍按等待处理
+            String callback = Json.str(d, "location");
+            if ("0".equals(code) || (!callback.isEmpty() && callback.contains("/sts"))) {
+                if (!callback.startsWith("https://")) {
                     out.state = "NEW";
                     return out;
                 }
@@ -406,6 +414,7 @@ public final class XiaomiExpressClient {
                 cj.updateFromSetCookies(cb.setCookies);
                 String token = cj.get("assistant_serviceToken");
                 if (token == null || token.isEmpty()) token = cj.get("serviceToken");
+                if (token == null || token.isEmpty()) token = cj.get("miconnect_serviceToken");
                 String user = Json.str(d, "cUserId");
                 if (user.isEmpty()) user = cj.get("cUserId");
                 if (token == null || token.isEmpty() || user == null || user.isEmpty()) {
@@ -418,7 +427,6 @@ public final class XiaomiExpressClient {
                 out.cUserId = user;
                 return out;
             }
-            // 其它返回码：按描述判断，否则继续等待
             String desc = Json.str(d, "desc");
             if (desc.isEmpty()) desc = Json.str(d, "description");
             String reason = desc.toLowerCase();
@@ -435,7 +443,7 @@ public final class XiaomiExpressClient {
             out.state = "NEW";
             return out;
         } catch (IOException e) {
-            // 长轮询挂起直到读超时：说明还没人扫码确认
+            // 读超时：长轮询还在挂起，说明还没人扫码确认
             out.state = "NEW";
             return out;
         }

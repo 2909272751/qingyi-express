@@ -69,14 +69,6 @@ public class MainActivity extends Activity implements HomePage.Host, DetailPage.
             requestSmsPermission(this);
         }
         handleIntent(getIntent());
-        // 首次进入：若有登录态则后台静默同步一次
-        QingYiApp app = QingYiApp.get();
-        com.qingyi.express.core.Model.Config bootCfg = app.store.getConfig();
-        boolean anyChannel = !bootCfg.cainiaoCookie.isEmpty() || !bootCfg.fengchaoToken.isEmpty()
-                || !bootCfg.xiaomiServiceToken.isEmpty() || !bootCfg.pddCookie.isEmpty();
-        if (anyChannel && app.lastSyncAt() == 0) {
-            app.syncAll(null);
-        }
     }
 
     @Override
@@ -116,6 +108,15 @@ public class MainActivity extends Activity implements HomePage.Host, DetailPage.
     protected void onResume() {
         super.onResume();
         if ("home".equals(page) || "settings".equals(page)) refreshCurrent();
+        // 打开软件（回到前台）时自动同步：距上次同步超过 5 分钟且有已登录渠道，后台静默同步
+        final QingYiApp app = QingYiApp.get();
+        com.qingyi.express.core.Model.Config cfg = app.store.getConfig();
+        boolean anyChannel = !cfg.cainiaoCookie.isEmpty() || !cfg.fengchaoToken.isEmpty()
+                || !cfg.xiaomiServiceToken.isEmpty() || !cfg.pddCookie.isEmpty();
+        long staleMs = 5 * 60 * 1000L;
+        if (anyChannel && !app.isSyncing() && (app.lastSyncAt() == 0 || System.currentTimeMillis() - app.lastSyncAt() > staleMs)) {
+            app.syncAll(null);
+        }
     }
 
     @Override
@@ -245,6 +246,12 @@ public class MainActivity extends Activity implements HomePage.Host, DetailPage.
     @Override
     public void openTaobaoLogin() {
         show("login");
+    }
+
+    @Override
+    public void pasteText() {
+        show("home");
+        homePage.pasteAndIdentify();
     }
 
     @Override

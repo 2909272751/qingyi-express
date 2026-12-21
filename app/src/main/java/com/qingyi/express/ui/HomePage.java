@@ -41,6 +41,7 @@ public class HomePage {
         void openSettings();
         void showLoginSheet();
         void openChannels();
+        void pasteText();
     }
 
     private final Activity activity;
@@ -196,6 +197,23 @@ public class HomePage {
                 }
             }
         });
+    }
+
+    /** 供「渠道页 → 粘贴抖音物流文本」调用：读取剪贴板文本并识别入库 */
+    public void pasteAndIdentify() {
+        try {
+            ClipboardManager cm = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+            CharSequence t = cm == null ? null : cm.getText();
+            if (t != null && t.length() > 0) {
+                search.setText(t.toString());
+                search.setSelection(search.getText().length());
+                submitManual();
+            } else {
+                Toast.makeText(activity, "剪贴板是空的，请先在抖音订单页复制物流信息", Toast.LENGTH_LONG).show();
+            }
+        } catch (Throwable e) {
+            Toast.makeText(activity, "无法读取剪贴板，请在首页输入框粘贴物流文本", Toast.LENGTH_LONG).show();
+        }
     }
 
     private void rebuild() {

@@ -149,7 +149,21 @@ public final class QingYiApp extends Application {
     }
 
     public long lastSyncAt() {
+        if (lastSyncAt == 0) {
+            try {
+                lastSyncAt = getSharedPreferences("qingyi", MODE_PRIVATE).getLong("last_sync_at", 0);
+            } catch (Throwable ignored) {
+            }
+        }
         return lastSyncAt;
+    }
+
+    private void markSynced() {
+        lastSyncAt = System.currentTimeMillis();
+        try {
+            getSharedPreferences("qingyi", MODE_PRIVATE).edit().putLong("last_sync_at", lastSyncAt).apply();
+        } catch (Throwable ignored) {
+        }
     }
 
     // ---------- 单号查询 ----------
@@ -229,7 +243,7 @@ public final class QingYiApp extends Application {
                     lastSyncOk = false;
                     lastSyncMessage = res.error;
                 }
-                lastSyncAt = System.currentTimeMillis();
+                markSynced();
                 notifyDataChanged();
                 if (cb != null) main.post(() -> cb.onDone(res, res.ok ? null : res.error));
             }
@@ -690,7 +704,7 @@ public final class QingYiApp extends Application {
                 }
                 lastSyncOk = okAny;
                 lastSyncMessage = msg.length() == 0 ? "没有可同步的账号或包裹" : msg.toString();
-                lastSyncAt = System.currentTimeMillis();
+                markSynced();
                 syncing = false;
                 notifyDataChanged();
                 final String out = lastSyncMessage;
