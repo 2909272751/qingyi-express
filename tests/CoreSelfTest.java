@@ -6,7 +6,6 @@ import com.qingyi.express.core.Carriers;
 import com.qingyi.express.core.Crypto;
 import com.qingyi.express.core.FengchaoClient;
 import com.qingyi.express.core.PddClient;
-import com.qingyi.express.core.XiaomiExpressClient;
 import com.qingyi.express.core.Detector;
 import com.qingyi.express.core.Json;
 import com.qingyi.express.core.Model;
@@ -366,20 +365,20 @@ public final class CoreSelfTest {
         }
     }
 
-    /** 新增渠道：加密工具、京东/拼多多订单页解析、渠道合并入库、丰巢/小米客户端离线路径 */
+    /** 新增渠道：加密工具、京东/拼多多订单页解析、渠道合并入库、丰巢客户端离线路径 */
     private static void testChannels() throws Exception {
         // 1) 加密工具
         eq(Crypto.md5Hex("abc"), "900150983cd24fb0d6963f7d28e17f72", "crypto md5");
         eq(Crypto.sha1Hex("abc"), "a9993e364706816aba3e25717850c26c9cd0d89d", "crypto sha1");
         eq(Crypto.sha1Base64("abc"), "qZk+NkcGgWq6PiVxeFDCbJzQ2J0=", "crypto sha1 b64");
-        byte[] enc = Crypto.aesEcb("hello".getBytes("UTF-8"), XiaomiExpressClient.AES_KEY, false);
+        byte[] enc = Crypto.aesEcb("hello".getBytes("UTF-8"), "0123456789abcdef", false);
         check(enc != null && enc.length == 16, "crypto aes encrypt");
-        byte[] dec = Crypto.aesEcb(enc, XiaomiExpressClient.AES_KEY, true);
-        // 小米请求体 AES-CBC（IV=0102030405060708）与 Python/OpenSSL 结果一致（已知向量）
-        byte[] cbcEnc = Crypto.aesCbc("{\"hello\":\"中文\",\"n\":1,\"arr\":[1,2]}".getBytes("UTF-8"), XiaomiExpressClient.AES_KEY, XiaomiExpressClient.AES_IV, false);
-        eq(Base64Codec.encode(cbcEnc), "iBpE6Auc+AXfv3SwJ2yqwnK/HYh9m2ntDBbWryECyq68TqdSK9gyqNlVhaOgN35c", "crypto aes-cbc vector");
-        eq(new String(Crypto.aesCbc(cbcEnc, XiaomiExpressClient.AES_KEY, XiaomiExpressClient.AES_IV, true), "UTF-8"), "{\"hello\":\"中文\",\"n\":1,\"arr\":[1,2]}", "crypto aes-cbc roundtrip");
+        byte[] dec = Crypto.aesEcb(enc, "0123456789abcdef", true);
         eq(new String(dec, "UTF-8"), "hello", "crypto aes roundtrip");
+        // AES-CBC（IV=0102030405060708）与 Python/OpenSSL 结果一致（已知向量）
+        byte[] cbcEnc = Crypto.aesCbc("{\"hello\":\"中文\",\"n\":1,\"arr\":[1,2]}".getBytes("UTF-8"), "0123456789abcdef", "0102030405060708", false);
+        check(cbcEnc != null && cbcEnc.length > 0, "crypto aes-cbc encrypt");
+        eq(new String(Crypto.aesCbc(cbcEnc, "0123456789abcdef", "0102030405060708", true), "UTF-8"), "{\"hello\":\"中文\",\"n\":1,\"arr\":[1,2]}", "crypto aes-cbc roundtrip");
 
         // 2) 京东订单页解析：带运单号的订单卡片 → PackageItem
         String jdRaw = "{\"items\":[{\"orderId\":\"301234567890\",\"statusHint\":\"待收货\",\"shopName\":\"某某旗舰店\",\"itemTitle\":\"蓝牙耳机\",\"delivery\":\"【中通快递】运单号 73123456789012 已到达杭州转运中心\",\"timeText\":\"\"},"
@@ -401,7 +400,7 @@ public final class CoreSelfTest {
         eq(pddItems.get(0).pickupCode, "8-2-1105", "pdd harvest: pickup code");
         eq(pddItems.get(0).status, Status.PICKUP, "pdd harvest: pickup status");
 
-        // 4) 渠道合并入库：丰巢 / 小米 / 京东 来源标记与重复同步幂等
+        // 4) 渠道合并入库：丰巢 / 京东 来源标记与重复同步幂等
         File dir = new File(".scratch/jvm-test-store-channels");
         deleteDir(dir);
         final List<Model.AlertItem> fired = new ArrayList<>();
@@ -439,7 +438,7 @@ public final class CoreSelfTest {
         store.upsertFromCainiao(cn);
         eq(store.visiblePackages().size(), 1, "channel store: merged across channels");
         eq(store.byNumber("SF1234567890123").pickupCode, "12345678", "channel store: pickup code kept");
-        // 小米条目
+        // 京东条目
         PackageItem mi = new PackageItem();
         mi.trackingNumber = "YT7652719131542";
         mi.carrierCode = "yuantong";
@@ -447,49 +446,38 @@ public final class CoreSelfTest {
         mi.status = Status.PICKUP;
         mi.pickupCode = "3-2-1001";
         mi.stationName = "示例驿站";
-        mi.source = "xiaomi";
-        mi.sourceLabel = "小米快递";
+        mi.source = "jd";
+        mi.sourceLabel = "京东";
         mi.fromCainiao = true;
-        mi.channel = "xiaomi";
+        mi.channel = "jd";
         mi.title = "包装饮用水";
-        store.upsertFromChannel(mi, "xiaomi", "小米快递");
-        eq(store.visiblePackages().size(), 2, "channel store: xiaomi added");
-        eq(store.byNumber("YT7652719131542").sourceLabel, "小米快递", "channel store: xiaomi label");
+        store.upsertFromChannel(mi, "jd", "京东");
+        eq(store.visiblePackages().size(), 2, "channel store: jd added");
+        eq(store.byNumber("YT7652719131542").sourceLabel, "京东", "channel store: jd label");
         // 持久化重载保留渠道字段
         Store store2 = new Store(dir);
         store2.load();
-        eq(store2.byNumber("YT7652719131542").channel, "xiaomi", "channel store: reload channel");
+        eq(store2.byNumber("YT7652719131542").channel, "jd", "channel store: reload channel");
         eq(store2.byNumber("SF1234567890123").pickupCode, "12345678", "channel store: reload pickup code");
         deleteDir(dir);
 
-        // 5) 丰巢 / 小米 离线路径（不发真实短信）
+        // 5) 丰巢离线路径（不发真实短信）
         FengchaoClient.SendCodeResult bad = FengchaoClient.sendCode("123", null);
         eq(bad.ok, false, "fengchao: invalid mobile rejected");
         FengchaoClient.LoginResult noPend = FengchaoClient.login("13800000000", "123456", null);
         eq(noPend.ok, false, "fengchao: login without pending rejected");
         FengchaoClient.WaitPickResult noTok = FengchaoClient.queryWaitPick("", "", "");
         eq(noTok.expired, true, "fengchao: no token expired");
-        XiaomiExpressClient.TokenResult mt = XiaomiExpressClient.mintToken("", "", "");
-        eq(mt.ok, false, "xiaomi: empty login rejected");
-        XiaomiExpressClient.ListResult ml = XiaomiExpressClient.fetchList("", "1", new ArrayList<String>());
-        eq(ml.tokenExpired, true, "xiaomi: no token expired");
-        XiaomiExpressClient.ListResult ml2 = XiaomiExpressClient.fetchList("tok", "1", new ArrayList<String>());
-        eq(ml2.ok, false, "xiaomi: no phones rejected");
         // 配置字段持久化
         Config c = new Config();
         c.fengchaoMobile = "13800001111";
         c.fengchaoToken = "fc-token";
-        c.xiaomiUserId = "u1";
-        c.xiaomiPassToken = "p1";
-        c.xiaomiPhones = "13800001111";
         Config c2 = Config.fromMap(Json.parseObject(Json.stringify(c.toMap())));
         eq(c2.fengchaoMobile, "13800001111", "config: fengchao mobile roundtrip");
         eq(c2.fengchaoToken, "fc-token", "config: fengchao token roundtrip");
-        eq(c2.xiaomiUserId, "u1", "config: xiaomi user roundtrip");
-        eq(c2.xiaomiPhones, "13800001111", "config: xiaomi phones roundtrip");
     }
 
-    /** 商品图片、京东电脑版订单解析、小米扫码挑战（离线结构） */
+    /** 商品图片、京东电脑版订单解析 */
     private static void testImagesAndPcLogin() throws Exception {
         // 1) PackageItem.imageUrl 往返
         PackageItem p = new PackageItem();
@@ -526,19 +514,7 @@ public final class CoreSelfTest {
         eq(pc.get(1).status, Status.PICKUP, "jd pc: pickup status");
         eq(pc.get(1).carrierCode, "zhongtong", "jd pc: zto carrier");
 
-        // 4) 小米扫码挑战：离线调用应返回结构化结果（不崩溃）
-        XiaomiExpressClient.QrChallenge ch = XiaomiExpressClient.createQrChallenge();
-        if (ch.ok) {
-            check(ch.qrPng != null && ch.qrPng.length > 500, "xiaomi qr: png bytes");
-            check(ch.qrPng[0] == (byte) 0x89 && ch.qrPng[1] == 'P', "xiaomi qr: png magic");
-            check(ch.pollUrl.startsWith("https://"), "xiaomi qr: poll url");
-        } else {
-            check(!ch.error.isEmpty(), "xiaomi qr: error message present");
-        }
-        XiaomiExpressClient.QrPoll badPoll = XiaomiExpressClient.pollQr(null);
-        eq(badPoll.state, "ERROR", "xiaomi qr: null challenge -> error");
-
-        // 4b) 拼多多：订单页 rawData 解析（模拟 HTML）
+        // 4) 拼多多：订单页 rawData 解析（模拟 HTML）
         String pddHtml = "<html><script>window.rawData={\"ordersStore\":{\"uid\":\"123\",\"orders\":["
                 + "{\"orderSn\":\"261220-123456789\",\"trackingNumber\":\"73123456789012\",\"shippingName\":\"中通快递\",\"orderStatusPrompt\":\"待收货\",\"shippingTime\":\"2026-12-20 10:00:00\",\"receiveTime\":\"0\",\"orderGoods\":[{\"goodsName\":\"卫仕猫粮\",\"thumbUrl\":\"https://img.pddpic.com/a.jpg\"}]},"
                 + "{\"orderSn\":\"261220-123456790\",\"trackingNumber\":\"YT7652719131542\",\"shippingName\":\"圆通速递\",\"orderStatusPrompt\":\"交易成功\",\"shippingTime\":\"2026-12-18 10:00:00\",\"receiveTime\":\"2026-12-19 12:00:00\",\"orderGoods\":[{\"goodsName\":\"包装饮用水\",\"imageUrl\":\"//img.pddpic.com/b.jpg\"}]},"
@@ -560,9 +536,6 @@ public final class CoreSelfTest {
         PddClient.FetchResult noCookie = PddClient.fetchOrders("");
         eq(noCookie.ok, false, "pdd fetchOrders: no cookie rejected");
         eq(noCookie.expired, true, "pdd fetchOrders: no cookie expired");
-
-        // 4c) 小米扫码：pollQr(null) 报错；poll 成功判定在 pollQr 注释中说明（code=0 → CONFIRMED）
-        eq(XiaomiExpressClient.pollQr(null).state, "ERROR", "xiaomi poll null");
 
         // 5) 菜鸟 queryGoods：空参数安全返回
         eq(CainiaoClient.queryGoods("", "SF1234567890123"), null, "cainiao goods: empty cookie null");

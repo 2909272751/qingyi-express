@@ -25,7 +25,7 @@ public final class Crypto {
         return digestHex("SHA-1", s);
     }
 
-    /** SHA1 后 Base64（小米 clientSign 用） */
+    /** SHA1 后 Base64 */
     public static String sha1Base64(String s) {
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-1");
@@ -47,7 +47,7 @@ public final class Crypto {
         }
     }
 
-    /** AES-128-ECB PKCS5 填充加密/解密（小米快递接口用） */
+    /** AES-128-ECB PKCS5 填充加密/解密 */
     public static byte[] aesEcb(byte[] data, String key, boolean decrypt) {
         try {
             SecretKeySpec ks = new SecretKeySpec(key.getBytes(StandardCharsets.UTF_8), "AES");
@@ -59,7 +59,7 @@ public final class Crypto {
         }
     }
 
-    /** AES-128-CBC PKCS5 填充（小米快递接口请求体/响应体用，IV 固定 0102030405060708） */
+    /** AES-128-CBC PKCS5 填充 */
     public static byte[] aesCbc(byte[] data, String key, String iv, boolean decrypt) {
         try {
             SecretKeySpec ks = new SecretKeySpec(key.getBytes(StandardCharsets.UTF_8), "AES");

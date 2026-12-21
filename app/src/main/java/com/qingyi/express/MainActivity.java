@@ -112,7 +112,7 @@ public class MainActivity extends Activity implements HomePage.Host, DetailPage.
         final QingYiApp app = QingYiApp.get();
         com.qingyi.express.core.Model.Config cfg = app.store.getConfig();
         boolean anyChannel = !cfg.cainiaoCookie.isEmpty() || !cfg.fengchaoToken.isEmpty()
-                || !cfg.xiaomiServiceToken.isEmpty() || !cfg.pddCookie.isEmpty();
+                || !cfg.pddCookie.isEmpty();
         long staleMs = 5 * 60 * 1000L;
         if (anyChannel && !app.isSyncing() && (app.lastSyncAt() == 0 || System.currentTimeMillis() - app.lastSyncAt() > staleMs)) {
             app.syncAll(null);

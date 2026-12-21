@@ -35,7 +35,6 @@ import com.qingyi.express.core.Json;
 import com.qingyi.express.core.Model;
 import com.qingyi.express.core.Mtop;
 import com.qingyi.express.core.PddClient;
-import com.qingyi.express.core.XiaomiExpressClient;
 import com.qingyi.express.core.Model.Config;
 import com.qingyi.express.core.Model.PackageItem;
 
@@ -43,8 +42,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 渠道授权与同步页：菜鸟/淘宝、丰巢（手机号+短信）、小米快递（小米账号+手机号）、
- * 京东 / 拼多多（应用内登录后从订单页提取）。
+ * 渠道授权与同步页：菜鸟/淘宝、丰巢（手机号+短信）、京东 / 拼多多（应用内登录后从订单页提取）。
  */
 public class ChannelsPage {
     public interface Host {
@@ -58,18 +56,13 @@ public class ChannelsPage {
     private final LinearLayout content;
     private final Handler handler = new Handler(Looper.getMainLooper());
 
-    // WebView 覆盖层（京东 / 拼多多 / 小米登录与提取）
+    // WebView 覆盖层（京东 / 拼多多登录与提取）
     private LinearLayout overlay;
     private WebView webView;
     private TextView overlayStatus;
     private TextView overlayAction;
-    private String overlayMode = ""; // jd / pdd / xiaomi
+    private String overlayMode = ""; // jd / pdd
     private int step;
-    private LinearLayout xiaomiPanel;
-    private ImageView xiaomiQrImage;
-    private TextView xiaomiQrStatus;
-    private XiaomiExpressClient.QrChallenge xiaomiChallenge;
-    private volatile boolean xiaomiPolling;
     private boolean pddQrClicked;
 
     public ChannelsPage(Activity activity, Host host) {
@@ -137,7 +130,7 @@ public class ChannelsPage {
         content.removeAllViews();
         Config cfg = QingYiApp.get().store.getConfig();
 
-        content.addView(hint("轻驿会从多个渠道汇总包裹：菜鸟按手机号同步名下全部包裹；丰巢用手机号+短信、小米快递用手机扫码授权，按手机号查询在柜件/包裹；京东用电脑版登录页（App 扫码/密码/短信）、拼多多用手机 App 扫码登录，不挤掉手机端登录，再从订单页提取运单号、取件码与商品图。所有登录态只保存在本机。"));
+        content.addView(hint("轻驿会从多个渠道汇总包裹：菜鸟按手机号同步名下全部包裹；丰巢用手机号+短信查询在柜件；京东用电脑版登录页（App 扫码/密码/短信）、拼多多用手机 App 扫码登录，不挤掉手机端登录，再从订单页提取运单号、取件码与商品图。所有登录态只保存在本机。"));
 
         // 1) 菜鸟 / 淘宝
         boolean taobao = !cfg.cainiaoCookie.isEmpty();
@@ -172,28 +165,6 @@ public class ChannelsPage {
         }
         c2.addView(fcBtns);
         content.addView(c2);
-
-        // 3) 小米快递
-        boolean mi = !cfg.xiaomiUserId.isEmpty() && !cfg.xiaomiServiceToken.isEmpty();
-        LinearLayout c3 = card();
-        c3.addView(channelHeader("小米快递", "手机小米账号/米家 App 扫码授权（不输密码），按手机号聚合查询", R.drawable.ic_truck, mi ? "已授权 · " + cfg.xiaomiPhones : "未授权", mi));
-        LinearLayout miBtns = Ui.row(activity);
-        miBtns.addView(button(mi ? "重新扫码授权" : "扫码授权小米账号", Ui.jade(), new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                openOverlay("xiaomi");
-            }
-        }), Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        if (mi) {
-            miBtns.addView(button("立即同步小米快递", Ui.jadeSoft(), Ui.jade(), new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    syncXiaomi();
-                }
-            }), Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        }
-        c3.addView(miBtns);
-        content.addView(c3);
 
         // 4) 京东
         LinearLayout c4 = card();
@@ -433,30 +404,6 @@ public class ChannelsPage {
         });
     }
 
-    private void syncXiaomi() {
-        Toast.makeText(activity, "正在同步小米快递…", Toast.LENGTH_SHORT).show();
-        QingYiApp.get().net.execute(new Runnable() {
-            @Override
-            public void run() {
-                final int n = QingYiApp.get().syncXiaomiNow();
-                QingYiApp.get().notifyDataChanged();
-                activity.runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (n >= 0) {
-                            Toast.makeText(activity, "小米快递同步 " + n + " 条", Toast.LENGTH_SHORT).show();
-                            rebuild();
-                        } else {
-                            String err = QingYiApp.get().lastXiaomiError();
-                            Toast.makeText(activity, "小米快递同步失败" + (err == null || err.isEmpty() ? "" : "：" + err), Toast.LENGTH_LONG).show();
-                            rebuild();
-                        }
-                    }
-                });
-            }
-        });
-    }
-
     private void syncPdd() {
         Toast.makeText(activity, "正在同步拼多多…", Toast.LENGTH_SHORT).show();
         QingYiApp.get().net.execute(new Runnable() {
@@ -479,7 +426,7 @@ public class ChannelsPage {
         });
     }
 
-    // ---------- WebView 覆盖层（京东电脑版 / 拼多多扫码 / 小米扫码） ----------
+    // ---------- WebView 覆盖层（京东电脑版 / 拼多多扫码） ----------
 
     @SuppressLint("SetJavaScriptEnabled")
     private void buildOverlay() {
@@ -589,37 +536,6 @@ public class ChannelsPage {
         });
         overlay.addView(webView, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
-        // 小米扫码面板（原生视图，不依赖 WebView）
-        xiaomiPanel = Ui.column(activity);
-        xiaomiPanel.setBackgroundColor(Ui.bg());
-        xiaomiPanel.setGravity(Gravity.CENTER_HORIZONTAL);
-        xiaomiPanel.setPadding(Ui.dpi(activity, 20), Ui.dpi(activity, 28), Ui.dpi(activity, 20), Ui.dpi(activity, 20));
-        xiaomiPanel.setVisibility(View.GONE);
-        xiaomiPanel.addView(Ui.text(activity, "用手机「小米账号 / 米家」App 扫码并确认授权", 14, Ui.ink(), true));
-        TextView sub = Ui.text(activity, "无需输入密码，不影响手机上的小米账号登录", 12, Ui.ink2(), false);
-        sub.setPadding(0, Ui.dpi(activity, 6), 0, Ui.dpi(activity, 16));
-        xiaomiPanel.addView(sub);
-        xiaomiQrImage = new ImageView(activity);
-        xiaomiQrImage.setBackground(Ui.round(0xFFFFFFFF, Ui.dp(activity, 16)));
-        xiaomiQrImage.setPadding(Ui.dpi(activity, 12), Ui.dpi(activity, 12), Ui.dpi(activity, 12), Ui.dpi(activity, 12));
-        xiaomiPanel.addView(xiaomiQrImage, Ui.lp(Ui.dpi(activity, 240), Ui.dpi(activity, 240)));
-        xiaomiQrStatus = Ui.text(activity, "正在生成二维码…", 13, Ui.ink2(), false);
-        xiaomiQrStatus.setPadding(0, Ui.dpi(activity, 14), 0, 0);
-        xiaomiPanel.addView(xiaomiQrStatus);
-        TextView refresh = Ui.text(activity, "刷新二维码", 13, Ui.jade(), true);
-        refresh.setPadding(Ui.dpi(activity, 16), Ui.dpi(activity, 9), Ui.dpi(activity, 16), Ui.dpi(activity, 9));
-        refresh.setBackground(Ui.rippleRound(Ui.jadeSoft(), Ui.dp(activity, 12)));
-        refresh.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                startXiaomiQr();
-            }
-        });
-        LinearLayout.LayoutParams rlp = Ui.wrapWrap();
-        rlp.topMargin = Ui.dpi(activity, 14);
-        xiaomiPanel.addView(refresh, rlp);
-        overlay.addView(xiaomiPanel, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-
         root.addView(overlay);
     }
 
@@ -627,11 +543,8 @@ public class ChannelsPage {
         overlayMode = mode;
         step = 0;
         pddQrClicked = false;
-        xiaomiPolling = false;
-        if (xiaomiChallenge != null) xiaomiChallenge.closeConn();
         handler.removeCallbacksAndMessages(null);
         overlay.setVisibility(View.VISIBLE);
-        xiaomiPanel.setVisibility(View.GONE);
         webView.setVisibility(View.VISIBLE);
         if ("jd".equals(mode)) {
             overlayStatus.setText("京东电脑版登录");
@@ -683,19 +596,11 @@ public class ChannelsPage {
                     if ("pdd".equals(overlayMode)) pollPddLogin();
                 }
             }, 2500);
-        } else if ("xiaomi".equals(mode)) {
-            overlayStatus.setText("小米账号扫码授权");
-            overlayAction.setText("刷新二维码");
-            webView.setVisibility(View.GONE);
-            xiaomiPanel.setVisibility(View.VISIBLE);
-            startXiaomiQr();
         }
     }
 
     private void closeOverlay() {
         handler.removeCallbacksAndMessages(null);
-        xiaomiPolling = false;
-        if (xiaomiChallenge != null) xiaomiChallenge.closeConn();
         overlay.setVisibility(View.GONE);
         overlayMode = "";
         try {
@@ -711,8 +616,6 @@ public class ChannelsPage {
             webView.loadUrl(OrderHarvester.JD_PC_ORDERS);
         } else if ("pdd".equals(overlayMode)) {
             finishPddLogin();
-        } else if ("xiaomi".equals(overlayMode)) {
-            startXiaomiQr();
         }
     }
 
@@ -778,7 +681,7 @@ public class ChannelsPage {
         }
         handler.removeCallbacksAndMessages(null);
         overlayStatus.setText("登录成功，正在同步拼多多订单…");
-        QingYiApp.get().pddFinishLogin(cookie, new QingYiApp.XiaomiLoginCallback() {
+        QingYiApp.get().pddFinishLogin(cookie, new QingYiApp.ChannelLoginCallback() {
             @Override
             public void onDone(boolean ok, String message) {
                 Toast.makeText(activity, message, ok ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show();
@@ -899,116 +802,5 @@ public class ChannelsPage {
         Toast.makeText(activity, channelLabel + " 提取到 " + n + " 条订单", Toast.LENGTH_SHORT).show();
         closeOverlay();
         rebuild();
-    }
-
-    // ----- 小米扫码授权 -----
-
-    private void startXiaomiQr() {
-        xiaomiPolling = false;
-        if (xiaomiChallenge != null) xiaomiChallenge.closeConn();
-        xiaomiChallenge = null;
-        handler.removeCallbacksAndMessages(null);
-        xiaomiQrStatus.setText("正在生成二维码…");
-        xiaomiQrStatus.setTextColor(Ui.ink2());
-        QingYiApp.get().net.execute(new Runnable() {
-            @Override
-            public void run() {
-                final XiaomiExpressClient.QrChallenge ch = XiaomiExpressClient.createQrChallenge();
-                activity.runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (!"xiaomi".equals(overlayMode)) return;
-                        if (!ch.ok) {
-                            xiaomiQrStatus.setText("生成失败：" + ch.error);
-                            xiaomiQrStatus.setTextColor(Ui.seal());
-                            return;
-                        }
-                        xiaomiChallenge = ch;
-                        try {
-                            xiaomiQrImage.setImageBitmap(BitmapFactory.decodeByteArray(ch.qrPng, 0, ch.qrPng.length));
-                        } catch (Throwable t) {
-                            xiaomiQrStatus.setText("二维码图片解析失败");
-                            xiaomiQrStatus.setTextColor(Ui.seal());
-                            return;
-                        }
-                        xiaomiQrStatus.setText("请用手机扫码，并在手机上确认授权（约 5 分钟内有效）");
-                        xiaomiQrStatus.setTextColor(Ui.ink2());
-                        xiaomiPolling = true;
-                        pollXiaomiOnce(ch);
-                    }
-                });
-            }
-        });
-    }
-
-    private void pollXiaomiOnce(final XiaomiExpressClient.QrChallenge ch) {
-        if (!xiaomiPolling || !"xiaomi".equals(overlayMode)) return;
-        QingYiApp.get().net.execute(new Runnable() {
-            @Override
-            public void run() {
-                final XiaomiExpressClient.QrPoll r = XiaomiExpressClient.pollQr(ch);
-                activity.runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (!xiaomiPolling || !"xiaomi".equals(overlayMode) || ch != xiaomiChallenge) return;
-                        if ("CONFIRMED".equals(r.state)) {
-                            xiaomiPolling = false;
-                            xiaomiQrStatus.setText("已确认授权，请填写要查询的手机号");
-                            xiaomiQrStatus.setTextColor(Ui.jade());
-                            askXiaomiPhones(r.serviceToken, r.cUserId);
-                        } else if ("EXPIRED".equals(r.state) || "CANCELED".equals(r.state)) {
-                            xiaomiPolling = false;
-                            xiaomiQrStatus.setText(r.message + "，请点「刷新二维码」");
-                            xiaomiQrStatus.setTextColor(Ui.seal());
-                        } else if ("ERROR".equals(r.state)) {
-                            xiaomiPolling = false;
-                            xiaomiQrStatus.setText(r.message + "，请点「刷新二维码」重试");
-                            xiaomiQrStatus.setTextColor(Ui.seal());
-                        } else {
-                            handler.postDelayed(new Runnable() {
-                                @Override
-                                public void run() {
-                                    pollXiaomiOnce(ch);
-                                }
-                            }, 200);
-                        }
-                    }
-                });
-            }
-        });
-    }
-
-    private void askXiaomiPhones(final String serviceToken, final String cUserId) {
-        final Config cfg = QingYiApp.get().store.getConfig();
-        final EditText phones = dialogField("逗号分隔，例如 13800001111,13900002222", cfg.xiaomiPhones, InputType.TYPE_CLASS_PHONE);
-        LinearLayout box = Ui.column(activity);
-        box.setPadding(Ui.dpi(activity, 20), Ui.dpi(activity, 8), Ui.dpi(activity, 20), 0);
-        box.addView(Ui.text(activity, "要查询的手机号（小米快递按手机号聚合，可填多个）", 12, Ui.ink2(), false));
-        box.addView(phones, Ui.matchWrap());
-        new AlertDialog.Builder(activity)
-                .setTitle("小米快递：填写手机号")
-                .setView(box)
-                .setPositiveButton("同步", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int w) {
-                        String ph = phones.getText().toString().trim();
-                        xiaomiQrStatus.setText("正在同步小米快递…");
-                        QingYiApp.get().xiaomiFinishQr(serviceToken, cUserId, ph, new QingYiApp.XiaomiLoginCallback() {
-                            @Override
-                            public void onDone(boolean ok, String message) {
-                                Toast.makeText(activity, message, ok ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show();
-                                if (ok) {
-                                    closeOverlay();
-                                    rebuild();
-                                } else {
-                                    xiaomiQrStatus.setText(message);
-                                    xiaomiQrStatus.setTextColor(Ui.seal());
-                                }
-                            }
-                        });
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .show();
     }
 }

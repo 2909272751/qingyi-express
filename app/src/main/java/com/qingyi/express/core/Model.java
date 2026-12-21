@@ -132,8 +132,8 @@ public final class Model {
         public boolean starred;
         public boolean archived;
         public boolean demo;
-        public boolean fromCainiao;        // 是否来自渠道同步（菜鸟/丰巢/小米/京东/拼多多）
-        public String channel = "";        // 渠道 id：cainiao / fengchao / xiaomi / jd / pdd
+        public boolean fromCainiao;        // 是否来自渠道同步（菜鸟/丰巢/京东/拼多多）
+        public String channel = "";        // 渠道 id：cainiao / fengchao / jd / pdd
         public String fcBoxId = "";        // 丰巢柜机元数据（开柜用，预留）
         public boolean hidden;             // 用户删除的渠道包裹（不再自动拉回）
         public String fetchedAt = "";
@@ -301,12 +301,6 @@ public final class Model {
         public String fengchaoToken = "";
         public String fengchaoFlag = "";
         public String fengchaoUauth = "";
-        // 小米快递（小米账号登录 → 按手机号查）
-        public String xiaomiUserId = "";
-        public String xiaomiPassToken = "";
-        public String xiaomiDeviceId = "";
-        public String xiaomiServiceToken = "";
-        public String xiaomiPhones = "";   // 逗号分隔的手机号
         // 京东 / 拼多多（应用内 WebView 登录后从订单页提取）
         public boolean jdEnabled = true;
         public boolean pddEnabled = true;
@@ -335,11 +329,6 @@ public final class Model {
             m.put("fengchaoToken", fengchaoToken);
             m.put("fengchaoFlag", fengchaoFlag);
             m.put("fengchaoUauth", fengchaoUauth);
-            m.put("xiaomiUserId", xiaomiUserId);
-            m.put("xiaomiPassToken", xiaomiPassToken);
-            m.put("xiaomiDeviceId", xiaomiDeviceId);
-            m.put("xiaomiServiceToken", xiaomiServiceToken);
-            m.put("xiaomiPhones", xiaomiPhones);
             m.put("jdEnabled", jdEnabled);
             m.put("pddEnabled", pddEnabled);
             m.put("pddCookie", pddCookie);
@@ -370,11 +359,6 @@ public final class Model {
             c.fengchaoToken = Json.str(m, "fengchaoToken");
             c.fengchaoFlag = Json.str(m, "fengchaoFlag");
             c.fengchaoUauth = Json.str(m, "fengchaoUauth");
-            c.xiaomiUserId = Json.str(m, "xiaomiUserId");
-            c.xiaomiPassToken = Json.str(m, "xiaomiPassToken");
-            c.xiaomiDeviceId = Json.str(m, "xiaomiDeviceId");
-            c.xiaomiServiceToken = Json.str(m, "xiaomiServiceToken");
-            c.xiaomiPhones = Json.str(m, "xiaomiPhones");
             c.jdEnabled = Json.bool(m, "jdEnabled", true);
             c.pddEnabled = Json.bool(m, "pddEnabled", true);
             c.pddCookie = Json.str(m, "pddCookie");
