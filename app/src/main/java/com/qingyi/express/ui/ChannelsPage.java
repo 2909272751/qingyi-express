@@ -447,7 +447,8 @@ public class ChannelsPage {
                             Toast.makeText(activity, "小米快递同步 " + n + " 条", Toast.LENGTH_SHORT).show();
                             rebuild();
                         } else {
-                            Toast.makeText(activity, "小米快递同步失败，请重新登录", Toast.LENGTH_LONG).show();
+                            String err = QingYiApp.get().lastXiaomiError();
+                            Toast.makeText(activity, "小米快递同步失败" + (err == null || err.isEmpty() ? "" : "：" + err), Toast.LENGTH_LONG).show();
                             rebuild();
                         }
                     }
@@ -627,6 +628,7 @@ public class ChannelsPage {
         step = 0;
         pddQrClicked = false;
         xiaomiPolling = false;
+        if (xiaomiChallenge != null) xiaomiChallenge.closeConn();
         handler.removeCallbacksAndMessages(null);
         overlay.setVisibility(View.VISIBLE);
         xiaomiPanel.setVisibility(View.GONE);
@@ -693,6 +695,7 @@ public class ChannelsPage {
     private void closeOverlay() {
         handler.removeCallbacksAndMessages(null);
         xiaomiPolling = false;
+        if (xiaomiChallenge != null) xiaomiChallenge.closeConn();
         overlay.setVisibility(View.GONE);
         overlayMode = "";
         try {
@@ -902,6 +905,8 @@ public class ChannelsPage {
 
     private void startXiaomiQr() {
         xiaomiPolling = false;
+        if (xiaomiChallenge != null) xiaomiChallenge.closeConn();
+        xiaomiChallenge = null;
         handler.removeCallbacksAndMessages(null);
         xiaomiQrStatus.setText("正在生成二维码…");
         xiaomiQrStatus.setTextColor(Ui.ink2());
@@ -965,7 +970,7 @@ public class ChannelsPage {
                                 public void run() {
                                     pollXiaomiOnce(ch);
                                 }
-                            }, 1500);
+                            }, 200);
                         }
                     }
                 });

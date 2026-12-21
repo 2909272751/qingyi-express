@@ -1,11 +1,19 @@
 package com.qingyi.express.core;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.SocketTimeoutException;
+import java.net.URL;
 import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
 
 /**
  * 小米快递（小米智能助理聚合）客户端：
@@ -19,6 +27,7 @@ public final class XiaomiExpressClient {
 
     public static final String HOST = "https://verca.xpa.assistant.miui.com";
     public static final String AES_KEY = "d101b17c77ff93cs";
+    public static final String AES_IV = "0102030405060708";
     public static final String SIGN_SALT = "77eb2e8a5755abd016c0d69ba74b219c";
     public static final int PA_VERSION = 25000031;
     public static final String UA_IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1";
@@ -180,7 +189,8 @@ public final class XiaomiExpressClient {
     private static Map<String, Object> post(String serviceToken, String userId, String path, Map<String, Object> event) throws IOException {
         String eventText = Json.stringify(event);
         String wrapped = wrapBody(eventText, userId);
-        byte[] enc = Crypto.aesEcb(wrapped.getBytes(java.nio.charset.StandardCharsets.UTF_8), AES_KEY, false);
+        // 请求体必须是 AES-CBC（IV=0102030405060708）：用 ECB 服务端会返回 4001 decrypt failed
+        byte[] enc = Crypto.aesCbc(wrapped.getBytes(java.nio.charset.StandardCharsets.UTF_8), AES_KEY, AES_IV, false);
         if (enc == null) throw new IOException("AES 加密失败");
         String body = Base64Codec.encode(enc);
         byte[] encPathBytes = Crypto.aesEcb(path.getBytes(java.nio.charset.StandardCharsets.UTF_8), AES_KEY, false);
@@ -194,7 +204,8 @@ public final class XiaomiExpressClient {
         Map<String, Object> root = Json.parseObject(resp.body);
         Object data = root.get("data");
         if (data instanceof String && !((String) data).isEmpty() && !"null".equals(data)) {
-            byte[] dec = Crypto.aesEcb(Base64Codec.decode((String) data), AES_KEY, true);
+            byte[] dec = Crypto.aesCbc(Base64Codec.decode((String) data), AES_KEY, AES_IV, true);
+            if (dec == null) dec = Crypto.aesEcb(Base64Codec.decode((String) data), AES_KEY, true);
             if (dec != null) {
                 String plain = new String(dec, java.nio.charset.StandardCharsets.UTF_8);
                 Map<String, Object> obj = Json.parseObject(plain);
@@ -235,6 +246,14 @@ public final class XiaomiExpressClient {
                     out.tokenExpired = true;
                 }
                 out.error = "小米列表失败：" + (raw.length() > 100 ? raw.substring(0, 100) : raw);
+                return out;
+            }
+            Object rawData = root.get("data");
+            if (!(rawData instanceof Map)) {
+                String d = rawData == null ? "" : String.valueOf(rawData);
+                out.error = d.contains("MISMATCH_PARAM")
+                        ? "小米快递接口拒绝请求（MISMATCH_PARAM：服务端参数校验未通过）"
+                        : ("小米快递返回异常：" + (d.length() > 80 ? d.substring(0, 80) : d));
                 return out;
             }
             Map<String, Object> data = Json.map(root, "data");
@@ -287,6 +306,22 @@ public final class XiaomiExpressClient {
         public String loginUrl = "";   // 手机扫码后的确认地址
         public byte[] qrPng;           // 二维码图片数据
         public Mtop.CookieJar jar = new Mtop.CookieJar();
+        // 长轮询持久连接（关键：小米会对反复断线重连的 lp 轮询返回 403 并作废 lp key）
+        SSLSocket conn;
+        InputStream connIn;
+        OutputStream connOut;
+
+        public synchronized void closeConn() {
+            if (conn != null) {
+                try {
+                    conn.close();
+                } catch (Exception ignored) {
+                }
+            }
+            conn = null;
+            connIn = null;
+            connOut = null;
+        }
     }
 
     public static final class QrPoll {
@@ -360,14 +395,16 @@ public final class XiaomiExpressClient {
     }
 
     /**
-     * 第 2 步：轮询扫码状态。
+     * 第 2 步：轮询扫码状态（同一条 TLS 连接上持续长轮询）。
      * lp 是长轮询地址：未确认时请求会挂起，直到扫码确认或 5 分钟超时（服务端超时返回 70031/过期）。
      * 关键点：
-     *  - 客户端每次请求只等 25 秒，读超时只代表"还没人确认"，继续下一次长轮询即可，不能判为过期；
+     *  - 必须在同一条连接上反复重发 GET（读超时后继续复用连接）：小米边缘节点会对"反复断线重连"
+     *    的 lp 轮询直接返回 403 并作废该 lp key，表现就是"扫了码却提示二维码过期"；
+     *  - 客户端每次只等 20 秒，读超时只代表"还没人确认"，继续下一次长轮询即可，不能判为过期；
      *  - 只有服务端明确返回过期（code 70031 / 描述含 expired/过期/失效）或取消（70032）才结束；
      *  - 确认成功时返回 code=0 + location（回调 api.assistant.miui.com/sts）+ nonce/ssecurity/cUserId。
      */
-    public static QrPoll pollQr(QrChallenge ch) {
+    public static synchronized QrPoll pollQr(QrChallenge ch) {
         QrPoll out = new QrPoll();
         if (ch == null || !ch.ok) {
             out.state = "ERROR";
@@ -375,28 +412,77 @@ public final class XiaomiExpressClient {
             return out;
         }
         try {
-            Map<String, String> h = new LinkedHashMap<>();
-            h.put("Accept", "application/json,text/plain,*/*");
-            h.put("Cookie", ch.jar.toHeader());
-            Http.Response r = Http.get(ch.pollUrl, h, 25000);
-            if (r.code == 429) {
-                out.state = "NEW";
+            if (ch.conn == null) openPollConn(ch);
+            URL u = new URL(ch.pollUrl);
+            String req = "GET " + u.getPath() + (u.getQuery() != null ? "?" + u.getQuery() : "") + " HTTP/1.1\r\n"
+                    + "Host: " + u.getHost() + "\r\n"
+                    + "User-Agent: " + Http.DEFAULT_UA + "\r\n"
+                    + "Accept: application/json,text/plain,*/*\r\n"
+                    + "Accept-Language: zh-CN,zh;q=0.9\r\n"
+                    + "Cookie: " + ch.jar.toHeader() + "\r\n\r\n";
+            ch.connOut.write(req.getBytes("UTF-8"));
+            ch.connOut.flush();
+            String status = readLine(ch.connIn);
+            if (status.isEmpty()) {
+                ch.closeConn();
+                out.state = "ERROR";
+                out.message = "轮询连接被断开";
                 return out;
             }
-            Map<String, Object> d = Json.parseObject(stripPrefix(r.body));
+            int contentLength = -1;
+            boolean chunked = false;
+            while (true) {
+                String line = readLine(ch.connIn);
+                if (line.isEmpty()) break;
+                String low = line.toLowerCase();
+                if (low.startsWith("content-length:")) {
+                    try {
+                        contentLength = Integer.parseInt(line.substring(15).trim());
+                    } catch (Exception ignored) {
+                    }
+                } else if (low.startsWith("transfer-encoding:") && low.contains("chunked")) {
+                    chunked = true;
+                }
+            }
+            String body;
+            if (chunked) {
+                body = readChunked(ch.connIn);
+            } else if (contentLength > 0) {
+                byte[] buf = new byte[contentLength];
+                int got = 0;
+                while (got < contentLength) {
+                    int r = ch.connIn.read(buf, got, contentLength - got);
+                    if (r < 0) break;
+                    got += r;
+                }
+                body = new String(buf, 0, got, "UTF-8");
+            } else {
+                body = "";
+            }
+            if (!status.contains(" 200")) {
+                // 403 等：lp key 已被服务端作废，换连接也无济于事，提示刷新二维码
+                ch.closeConn();
+                out.state = "ERROR";
+                out.message = "小米服务端拒绝了轮询（" + status.replace("HTTP/1.1 ", "") + "）";
+                return out;
+            }
+            Map<String, Object> d = Json.parseObject(stripPrefix(body));
             String code = Json.str(d, "code");
             if ("70031".equals(code)) {
+                ch.closeConn();
                 out.state = "EXPIRED";
                 out.message = "二维码已过期";
                 return out;
             }
             if ("70032".equals(code)) {
+                ch.closeConn();
                 out.state = "CANCELED";
                 out.message = "已在手机上取消";
                 return out;
             }
             String callback = Json.str(d, "location");
             if ("0".equals(code) || (!callback.isEmpty() && callback.contains("/sts"))) {
+                ch.closeConn();
                 if (!callback.startsWith("https://")) {
                     out.state = "NEW";
                     return out;
@@ -431,22 +517,81 @@ public final class XiaomiExpressClient {
             if (desc.isEmpty()) desc = Json.str(d, "description");
             String reason = desc.toLowerCase();
             if (reason.contains("expired") || reason.contains("过期") || reason.contains("失效")) {
+                ch.closeConn();
                 out.state = "EXPIRED";
                 out.message = "二维码已过期";
                 return out;
             }
             if (reason.contains("cancel") || reason.contains("取消")) {
+                ch.closeConn();
                 out.state = "CANCELED";
                 out.message = "已在手机上取消";
                 return out;
             }
             out.state = "NEW";
             return out;
+        } catch (SocketTimeoutException e) {
+            // 读超时：长轮询还在挂起，说明还没人扫码确认；保持连接，下一次继续复用
+            out.state = "NEW";
+            return out;
         } catch (IOException e) {
-            // 读超时：长轮询还在挂起，说明还没人扫码确认
+            // 连接被对端关闭/网络错误：关掉重连（服务端还没作废 lp 时重连仍可用）
+            ch.closeConn();
             out.state = "NEW";
             return out;
         }
+    }
+
+    private static void openPollConn(QrChallenge ch) throws IOException {
+        URL u = new URL(ch.pollUrl);
+        int port = u.getPort() > 0 ? u.getPort() : 443;
+        SSLSocket sock = (SSLSocket) SSLSocketFactory.getDefault().createSocket();
+        sock.connect(new InetSocketAddress(u.getHost(), port), 10000);
+        sock.setSoTimeout(20000);
+        sock.startHandshake();
+        ch.conn = sock;
+        ch.connIn = sock.getInputStream();
+        ch.connOut = sock.getOutputStream();
+    }
+
+    private static String readLine(InputStream is) throws IOException {
+        ByteArrayOutputStream b = new ByteArrayOutputStream();
+        int c;
+        while ((c = is.read()) >= 0) {
+            if (c == '\n') break;
+            if (c != '\r') b.write(c);
+        }
+        return b.toString("UTF-8");
+    }
+
+    private static String readChunked(InputStream is) throws IOException {
+        StringBuilder sb = new StringBuilder();
+        while (true) {
+            String line = readLine(is);
+            if (line.isEmpty()) continue;
+            int semi = line.indexOf(';');
+            if (semi >= 0) line = line.substring(0, semi);
+            int len;
+            try {
+                len = Integer.parseInt(line.trim(), 16);
+            } catch (Exception e) {
+                break;
+            }
+            if (len == 0) {
+                readLine(is);
+                break;
+            }
+            byte[] buf = new byte[len];
+            int got = 0;
+            while (got < len) {
+                int r = is.read(buf, got, len - got);
+                if (r < 0) break;
+                got += r;
+            }
+            sb.append(new String(buf, 0, got, "UTF-8"));
+            readLine(is);
+        }
+        return sb.toString();
     }
 
     private static Map<String, String> parseQuery(String url) {

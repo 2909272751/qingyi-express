@@ -375,6 +375,10 @@ public final class CoreSelfTest {
         byte[] enc = Crypto.aesEcb("hello".getBytes("UTF-8"), XiaomiExpressClient.AES_KEY, false);
         check(enc != null && enc.length == 16, "crypto aes encrypt");
         byte[] dec = Crypto.aesEcb(enc, XiaomiExpressClient.AES_KEY, true);
+        // 小米请求体 AES-CBC（IV=0102030405060708）与 Python/OpenSSL 结果一致（已知向量）
+        byte[] cbcEnc = Crypto.aesCbc("{\"hello\":\"中文\",\"n\":1,\"arr\":[1,2]}".getBytes("UTF-8"), XiaomiExpressClient.AES_KEY, XiaomiExpressClient.AES_IV, false);
+        eq(Base64Codec.encode(cbcEnc), "iBpE6Auc+AXfv3SwJ2yqwnK/HYh9m2ntDBbWryECyq68TqdSK9gyqNlVhaOgN35c", "crypto aes-cbc vector");
+        eq(new String(Crypto.aesCbc(cbcEnc, XiaomiExpressClient.AES_KEY, XiaomiExpressClient.AES_IV, true), "UTF-8"), "{\"hello\":\"中文\",\"n\":1,\"arr\":[1,2]}", "crypto aes-cbc roundtrip");
         eq(new String(dec, "UTF-8"), "hello", "crypto aes roundtrip");
 
         // 2) 京东订单页解析：带运单号的订单卡片 → PackageItem

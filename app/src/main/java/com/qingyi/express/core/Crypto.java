@@ -59,6 +59,19 @@ public final class Crypto {
         }
     }
 
+    /** AES-128-CBC PKCS5 填充（小米快递接口请求体/响应体用，IV 固定 0102030405060708） */
+    public static byte[] aesCbc(byte[] data, String key, String iv, boolean decrypt) {
+        try {
+            SecretKeySpec ks = new SecretKeySpec(key.getBytes(StandardCharsets.UTF_8), "AES");
+            javax.crypto.spec.IvParameterSpec ivs = new javax.crypto.spec.IvParameterSpec(iv.getBytes(StandardCharsets.UTF_8));
+            Cipher c = Cipher.getInstance("AES/CBC/PKCS5Padding");
+            c.init(decrypt ? Cipher.DECRYPT_MODE : Cipher.ENCRYPT_MODE, ks, ivs);
+            return c.doFinal(data);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     /** RSA PKCS1v15 加密，公钥为 Base64 的 SPKI（X.509）结构；返回 Base64 密文 */
     public static String rsaEncryptPkcs1(String plain, String spkiBase64) {
         try {

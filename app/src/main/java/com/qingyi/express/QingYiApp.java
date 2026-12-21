@@ -493,8 +493,15 @@ public final class QingYiApp extends Application {
         return "";
     }
 
+    private volatile String lastXiaomiError = "";
+
+    public String lastXiaomiError() {
+        return lastXiaomiError;
+    }
+
     /** 同步小米快递（已有登录态时；serviceToken 过期会用 passToken 自动重换） */
     public int syncXiaomiNow() {
+        lastXiaomiError = "";
         Config cfg = store.getConfig();
         if (cfg.xiaomiUserId.isEmpty() || cfg.xiaomiServiceToken.isEmpty()) return -1;
         List<String> list = new ArrayList<>();
@@ -511,7 +518,10 @@ public final class QingYiApp extends Application {
                 lr = XiaomiExpressClient.fetchList(tr.serviceToken, tr.cUserId.isEmpty() ? cfg.xiaomiUserId : tr.cUserId, list);
             }
         }
-        if (!lr.ok) return -1;
+        if (!lr.ok) {
+            lastXiaomiError = lr.error == null ? "" : lr.error;
+            return -1;
+        }
         return applyXiaomi(lr);
     }
 
