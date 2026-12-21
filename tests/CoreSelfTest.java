@@ -313,16 +313,22 @@ public final class CoreSelfTest {
             eq(pick.stationHours, "周一至周日 09:00-21:00", "cainiao e2e: station hours");
             eq(pick.carrierCode, "shentong", "cainiao e2e: carrier mapped");
             eq(pick.title, "Apple iPhone 16 Pro 手机壳", "cainiao e2e: item title");
+            eq(pick.imageUrl, "https://img.alicdn.com/bao/uploaded/i1/O1CN01mock9012.jpg", "cainiao e2e: item image from packageItem.itemPic");
+            eq(sending.imageUrl, "https://img.alicdn.com/bao/uploaded/i1/O1CN01mock0123.jpg", "cainiao e2e: item image from list page 1");
             eq(pick.accountLabel, "我", "cainiao e2e: account label");
             check(pick.stationInAt > 0, "cainiao e2e: station time parsed");
             eq(sending.status, Status.OUT_FOR_DELIVERY, "cainiao e2e: sending status");
             eq(signed.status, Status.DELIVERED, "cainiao e2e: signed status");
             eq(signed.carrierCode, "shunfeng", "cainiao e2e: sf carrier");
             eq(direct.status, Status.PICKUP, "cainiao e2e: station-direct pickup");
+            eq(direct.title, "驿站直投商品", "cainiao e2e: station-direct nested item title");
+            eq(direct.imageUrl, "https://img.alicdn.com/bao/uploaded/i2/O1CN01direct.jpg", "cainiao e2e: station-direct nested item image");
             eq(direct.pickupCodeState, "needSms", "cainiao e2e: needSms downgrade");
             eq(direct.carrierCode, "yunda", "cainiao e2e: station-direct carrier");
             eq(locker.status, Status.PICKUP, "cainiao e2e: locker pickup");
             eq(locker.pickupCodeState, "openBox", "cainiao e2e: openBox downgrade");
+            eq(locker.title, "柜机包裹商品", "cainiao e2e: locker feature recommend title");
+            eq(locker.imageUrl, "https://img.alicdn.com/bao/uploaded/i3/O1CN01locker.png", "cainiao e2e: locker feature recommend pic resolved");
 
             // 4) Store：入库 + 提醒 + 持久化重载
             File dir = new File(".scratch/jvm-test-store-cainiao");

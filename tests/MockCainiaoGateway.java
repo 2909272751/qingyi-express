@@ -193,6 +193,7 @@ public final class MockCainiaoGateway {
         m.put("postmanMobile", postman);
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("itemTitle", title);
+        item.put("itemPic", "i1/O1CN01mock" + mailNo.substring(Math.max(0, mailNo.length() - 4)) + ".jpg");
         List<Object> items = new ArrayList<>();
         items.add(item);
         m.put("packageItem", items);
@@ -214,6 +215,19 @@ public final class MockCainiaoGateway {
         st.put("canOpenBox", openBox);
         st.put("showAuthCode", !openBox);
         m.put("packageStation", st);
+        if (mailNo.endsWith("001")) {
+            Map<String, Object> nestedItem = new LinkedHashMap<>();
+            nestedItem.put("itemTitle", "驿站直投商品");
+            nestedItem.put("itemPic", "https://img.alicdn.com/bao/uploaded/i2/O1CN01direct.jpg");
+            Map<String, Object> biz = new LinkedHashMap<>();
+            biz.put("packageItem", java.util.Collections.singletonList(nestedItem));
+            m.put("guoguoBizPackInfoList", java.util.Collections.singletonList(biz));
+        } else if (mailNo.endsWith("443")) {
+            Map<String, Object> feature = new LinkedHashMap<>();
+            feature.put("recommendPackageTitle", "柜机包裹商品");
+            feature.put("recommendPackagePic", "i3/O1CN01locker.png");
+            m.put("feature", feature);
+        }
         return m;
     }
 }

@@ -31,6 +31,8 @@ public final class CainiaoClient {
         public String company = "";
         public String detail = "";
         public String time = "";
+        public String title = "";
+        public String imageUrl = "";
         public boolean openBox;
     }
 
@@ -125,6 +127,8 @@ public final class CainiaoClient {
             it.pickupCode = st.code;
             it.pickupCodeState = st.codeState;
             it.stationInAt = StatusMapper.parseTime(st.time);
+            if (st.title != null && !st.title.isEmpty()) it.title = st.title;
+            if (st.imageUrl != null && !st.imageUrl.isEmpty()) it.imageUrl = st.imageUrl;
             String detail = st.detail == null || st.detail.isEmpty() ? StatusMapper.cainiaoStatusText(st.status) : st.detail;
             List<TrackEvent> events = new ArrayList<>();
             events.add(new TrackEvent(st.time, detail, null));
@@ -155,16 +159,8 @@ public final class CainiaoClient {
         it.sourceLabel = "菜鸟账号";
         it.fromCainiao = true;
         it.accountLabel = account;
-        // 商品标题与图片（packageItem[].itemTitle + 图片字段）
-        for (Object o : Json.list(p, "packageItem")) {
-            Map<String, Object> pi = Json.obj(o);
-            String title = Json.str(pi, "itemTitle");
-            if (!title.isEmpty()) {
-                it.title = title;
-                it.imageUrl = firstNonEmpty(pi, "itemPic", "picUrl", "pic", "imageUrl", "imgUrl", "itemPicUrl", "smallPic", "mainPic");
-                break;
-            }
-        }
+        // 商品标题与图片（packageItem[].itemTitle + itemPic 等；兼容 guoguoBizPackInfoList 嵌套与 feature 推荐标题）
+        applyGoods(p, it);
         String desc = Json.str(p, "logisticsStatusDesc");
         if (desc.isEmpty()) desc = Json.str(p, "statusDesc");
         String detail = Json.str(p, "lastLogisticDetail");
@@ -187,7 +183,8 @@ public final class CainiaoClient {
                 it.carrierCode = Carriers.codeByName(st.company);
                 if (it.carrierName.isEmpty() || "未知承运商".equals(it.carrierName)) it.carrierName = st.company;
             }
-            if (it.title.isEmpty()) it.title = "";
+            if (it.title.isEmpty() && st.title != null && !st.title.isEmpty()) it.title = st.title;
+            if (it.imageUrl.isEmpty() && st.imageUrl != null && !st.imageUrl.isEmpty()) it.imageUrl = st.imageUrl;
             if (st.detail != null && !st.detail.isEmpty() && detail.isEmpty()) detail = st.detail;
             if (!st.time.isEmpty()) modified = st.time;
             if (it.status == Status.PICKUP || it.status == Status.OUT_FOR_DELIVERY) {
@@ -256,6 +253,10 @@ public final class CainiaoClient {
                 info.detail = Json.str(p, "lastLogisticDetail");
                 info.time = Json.str(p, "deliveryDate");
                 if (info.time.isEmpty()) info.time = Json.str(p, "logisticsGmtModified");
+                PackageItem tmp = new PackageItem();
+                applyGoods(p, tmp);
+                info.title = tmp.title;
+                info.imageUrl = tmp.imageUrl;
                 out.put(mail, info);
             }
             int total = 0;
@@ -317,11 +318,11 @@ public final class CainiaoClient {
             if ("false".equalsIgnoreCase(Json.str(attr, "isBuyer"))) continue;
             for (Object io : Json.list(parcel, "packageItems")) {
                 Map<String, Object> item = Json.obj(io);
-                String name = Json.str(item, "goodsName").trim();
+                String name = firstNonEmpty(item, "goodsName", "itemTitle", "title");
                 if (name.isEmpty()) continue;
                 GoodsInfo g = new GoodsInfo();
                 g.name = name;
-                g.imageUrl = firstNonEmpty(item, "itemPic", "allPicUrl", "picUrl", "pic", "imageUrl");
+                g.imageUrl = itemImage(item);
                 Object q = item.get("goodsQuantity");
                 g.quantity = q instanceof Number ? ((Number) q).intValue() : 0;
                 return g;
@@ -339,6 +340,64 @@ public final class CainiaoClient {
         payload.put("currentPage", "1");
         payload.put("pageSize", "5");
         return Mtop.call(jar, API_LIST, payload, Mtop.HOST_ACS, "2.6.1", Mtop.REFERER_GUOGUO);
+    }
+
+    /** 菜鸟商品图路径（如 i1/O1CN01xxx.jpg）补全为 alicdn 地址；已是 http(s) 地址则规范化 */
+    public static String resolveItemImage(String raw) {
+        if (raw == null) return "";
+        String t = raw.trim().replace("\\/", "/");
+        if (t.isEmpty() || "null".equalsIgnoreCase(t)) return "";
+        if (t.startsWith("//")) return "https:" + t;
+        if (t.startsWith("http://")) return "https://" + t.substring(7);
+        if (t.startsWith("https://")) return t;
+        if (t.matches("(?:i[0-9]/(?:[0-9]+/)?)?[A-Za-z0-9_!-]{1,260}\\.(?:jpg|jpeg|png|webp|gif|avif)")) {
+            return "https://img.alicdn.com/bao/uploaded/" + t;
+        }
+        return "";
+    }
+
+    private static String itemImage(Map<String, Object> item) {
+        String[] keys = {"itemPic", "item_pic", "allPicUrl", "recommendPackagePic", "recommend_package_pic", "picUrl", "pic", "imageUrl", "imgUrl", "itemPicUrl", "smallPic", "mainPic", "thumbUrl"};
+        for (String k : keys) {
+            String v = resolveItemImage(Json.str(item, k));
+            if (!v.isEmpty()) return v;
+        }
+        return "";
+    }
+
+    /** 从包裹的 packageItem / guoguoBizPackInfoList[].packageItem / feature 提取商品名与图片 */
+    private static void applyGoods(Map<String, Object> p, PackageItem it) {
+        List<Object> items = Json.list(p, "packageItem");
+        if (items.isEmpty()) {
+            for (Object biz : Json.list(p, "guoguoBizPackInfoList")) {
+                List<Object> nested = Json.list(Json.obj(biz), "packageItem");
+                if (!nested.isEmpty()) {
+                    items = nested;
+                    break;
+                }
+            }
+        }
+        for (Object o : items) {
+            Map<String, Object> pi = Json.obj(o);
+            if (it.title.isEmpty()) {
+                String title = firstNonEmpty(pi, "itemTitle", "item_title", "goodsName", "title");
+                if (!title.isEmpty()) it.title = title;
+            }
+            if (it.imageUrl.isEmpty()) it.imageUrl = itemImage(pi);
+            if (!it.title.isEmpty() && !it.imageUrl.isEmpty()) break;
+        }
+        if (it.title.isEmpty()) {
+            Map<String, Object> feature = Json.map(p, "feature");
+            if (feature.isEmpty()) feature = Json.map(p, "featureObj");
+            String t = firstNonEmpty(feature, "recommendPackageTitle", "recommend_package_title");
+            if (!t.isEmpty()) it.title = t;
+        }
+        if (it.imageUrl.isEmpty()) {
+            Map<String, Object> feature = Json.map(p, "feature");
+            if (feature.isEmpty()) feature = Json.map(p, "featureObj");
+            String img = itemImage(feature);
+            if (!img.isEmpty()) it.imageUrl = img;
+        }
     }
 
     private static String firstNonEmpty(Map<String, Object> m, String... keys) {

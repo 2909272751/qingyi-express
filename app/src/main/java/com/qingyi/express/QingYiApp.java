@@ -219,6 +219,33 @@ public final class QingYiApp extends Application {
 
     // ---------- 菜鸟账号同步 ----------
 
+    /**
+     * 菜鸟商品溯源回填：列表接口里 packageItem 偶尔没有 itemPic/标题时，
+     * 用 queryalltrace 按运单号补查商品名与图片（只补空字段，每轮最多 10 件，避免风控）。
+     */
+    private int enrichCainiaoGoods(String cookie, List<PackageItem> packages) {
+        if (cookie == null || cookie.isEmpty() || packages == null) return 0;
+        int done = 0;
+        for (PackageItem p : packages) {
+            if (done >= 10) break;
+            if (p == null || p.trackingNumber == null || p.trackingNumber.isEmpty()) continue;
+            if (!p.title.isEmpty() && !p.imageUrl.isEmpty()) continue;
+            PackageItem saved = store.byNumber(p.trackingNumber);
+            if (saved != null && !saved.title.isEmpty() && !saved.imageUrl.isEmpty()) continue;
+            CainiaoClient.GoodsInfo g = CainiaoClient.queryGoods(cookie, p.trackingNumber);
+            if (g != null && (!g.name.isEmpty() || !g.imageUrl.isEmpty())) {
+                PackageItem target = saved != null ? saved : p;
+                store.updateGoods(target.id, g.name, g.imageUrl);
+                done++;
+            }
+            try {
+                Thread.sleep(CainiaoClient.fastModeForTest ? 5 : 250);
+            } catch (InterruptedException ignored) {
+            }
+        }
+        return done;
+    }
+
     public void syncCainiao(final Callback<CainiaoClient.SyncResult> cb) {
         net.execute(new Runnable() {
             @Override
@@ -234,6 +261,7 @@ public final class QingYiApp extends Application {
                 CainiaoClient.SyncResult res = CainiaoClient.syncAll(cfg.cainiaoCookie, label, true);
                 if (res.ok) {
                     for (PackageItem p : res.packages) store.upsertFromCainiao(p);
+                    enrichCainiaoGoods(cfg.cainiaoCookie, res.packages);
                     lastSyncExpired = false;
                     lastSyncOk = true;
                     lastSyncMessage = "同步成功：" + res.packages.size() + " 件包裹";
@@ -492,6 +520,7 @@ public final class QingYiApp extends Application {
                     CainiaoClient.SyncResult res = CainiaoClient.syncAll(cfg.cainiaoCookie, label, true);
                     if (res.ok) {
                         for (PackageItem p : res.packages) store.upsertFromCainiao(p);
+                        enrichCainiaoGoods(cfg.cainiaoCookie, res.packages);
                         okAny = true;
                         lastSyncExpired = false;
                         msg.append("菜鸟同步 ").append(res.packages.size()).append(" 件");
