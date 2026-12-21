@@ -52,6 +52,9 @@ public class LoginPage {
             "https://page.cainiao.com",
             "https://www.tmall.com",
             "https://cart.taobao.com",
+            "https://cnlogin.cainiao.com",
+            "https://www.cainiao.com",
+            "https://m.cainiao.com",
     };
 
     private final Activity activity;
@@ -81,7 +84,7 @@ public class LoginPage {
             lastUrl = url;
             Mtop.CookieJar jar = readCookies();
             boolean hasUnb = jar.has("unb");
-            boolean onLoginPage = url.contains("login.taobao.com") || url.contains("passport.taobao.com") || url.contains("identity_verify") || url.contains("login_unusual") || url.contains("havanaone/login");
+            boolean onLoginPage = url.contains("login.taobao.com") || url.contains("passport.taobao.com") || url.contains("identity_verify") || url.contains("login_unusual") || url.contains("havanaone/login") || url.contains("cnlogin.cainiao.com");
             if (hasUnb && !onLoginPage) {
                 // 登录成功：自动校验并同步
                 updateHint("已检测到登录成功，正在校验并同步包裹…", Ui.jade());
@@ -96,7 +99,7 @@ public class LoginPage {
             } else if (hasUnb && onLoginPage) {
                 updateHint("已检测到登录凭证，等待页面跳转…", Ui.jade());
             } else if (pollTicks % 4 == 0) {
-                updateHint("请在页面内完成登录：扫码 / 账号密码 / 短信验证码 / 滑块验证均可", Ui.ink3());
+                updateHint("请在页面内完成登录：手机号 + 短信验证码 / 扫码 / 账号密码均可（也可点页面上的「短信登录」）", Ui.ink3());
             }
             handler.postDelayed(this, 1500);
         }
@@ -142,7 +145,7 @@ public class LoginPage {
         LinearLayout hintBar = Ui.row(activity);
         hintBar.setBackgroundColor(Ui.jadeSoft());
         hintBar.setPadding(Ui.dpi(activity, 14), Ui.dpi(activity, 7), Ui.dpi(activity, 14), Ui.dpi(activity, 7));
-        hintView = Ui.text(activity, "请在下方官方登录页内完成登录（扫码 / 账号密码 / 短信验证码 / 滑块验证均可），登录成功后会自动同步包裹", 11.5f, Ui.jade(), false);
+        hintView = Ui.text(activity, "请在下方官方登录页内完成登录：手机号+短信验证码 / 扫码 / 账号密码均可（推荐用「手机号 + 短信验证码」直接登录菜鸟账号），登录成功后会自动同步名下全部包裹", 11.5f, Ui.jade(), false);
         hintView.setLineSpacing(0, 1.2f);
         hintBar.addView(hintView, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         root.addView(hintBar);

@@ -130,12 +130,12 @@ public class ChannelsPage {
         content.removeAllViews();
         Config cfg = QingYiApp.get().store.getConfig();
 
-        content.addView(hint("轻驿会从多个渠道汇总包裹：菜鸟按手机号同步名下全部包裹；丰巢用手机号+短信查询在柜件；京东用电脑版登录页（App 扫码/密码/短信）、拼多多用手机 App 扫码登录，不挤掉手机端登录，再从订单页提取运单号、取件码与商品图。所有登录态只保存在本机。"));
+        content.addView(hint("轻驿会从多个渠道汇总包裹：菜鸟用手机号 + 短信验证码登录后按手机号同步名下全部包裹；丰巢用手机号 + 短信查询在柜件；京东用电脑版登录页（App 扫码/密码/短信）、拼多多用手机 App 扫码登录，不挤掉手机端登录，再从订单页提取运单号、取件码与商品图。所有登录态只保存在本机。"));
 
         // 1) 菜鸟 / 淘宝
         boolean taobao = !cfg.cainiaoCookie.isEmpty();
         LinearLayout c1 = card();
-        c1.addView(channelHeader("菜鸟 / 淘宝", "按手机号同步名下全部包裹、驿站与取件码", R.drawable.ic_qr, taobao ? "已登录" + (cfg.cainiaoAccount.isEmpty() ? "" : " · " + cfg.cainiaoAccount) : "未登录", taobao));
+        c1.addView(channelHeader("菜鸟 / 淘宝（手机号登录）", "手机号 + 短信验证码登录菜鸟账号，按手机号同步名下全部包裹、驿站与取件码", R.drawable.ic_qr, taobao ? "已登录" + (cfg.cainiaoAccount.isEmpty() ? "" : " · " + cfg.cainiaoAccount) : "未登录", taobao));
         c1.addView(buttonRow(taobao ? "重新登录" : "登录菜鸟 / 淘宝", Ui.jade(), new View.OnClickListener() {
             @Override
             public void onClick(View v) {

@@ -362,7 +362,7 @@ public class HomePage {
 
         TextView hint = Ui.text(activity, loggedIn
                 ? "菜鸟账号会按手机号自动拉取名下全部包裹与取件码；淘宝/京东/拼多多/抖音等通知与快递短信也会自动识别入库。"
-                : "登录淘宝/菜鸟账号后，自动按手机号同步名下全部包裹和取件码；再开启通知使用权与短信权限，购物 App 的物流通知会自动入库。", 11.5f, Ui.ink2(), false);
+                : "用手机号 + 短信验证码登录菜鸟账号后，自动按手机号同步名下全部包裹和取件码（无需输入单号）；再开启通知使用权与短信权限，购物 App 的物流通知会自动入库。", 11.5f, Ui.ink2(), false);
         hint.setPadding(0, Ui.dpi(activity, 8), 0, 0);
         card.addView(hint);
         return card;
