@@ -359,7 +359,10 @@ public final class XiaomiExpressClient {
         }
     }
 
-    /** 第 2 步：轮询扫码状态（lp 为长轮询地址，可 1.5 秒查一次） */
+    /**
+     * 第 2 步：轮询扫码状态（lp 是长轮询地址：未确认时请求会挂起直到超时，超时视为仍在等待）。
+     * 小米返回码：code=0 表示已确认（带 location/nonce/ssecurity）；70031 二维码过期；70032 已取消。
+     */
     public static QrPoll pollQr(QrChallenge ch) {
         QrPoll out = new QrPoll();
         if (ch == null || !ch.ok) {
@@ -370,22 +373,54 @@ public final class XiaomiExpressClient {
         try {
             Map<String, String> h = new LinkedHashMap<>();
             h.put("Accept", "application/json,text/plain,*/*");
-            h.put("Cookie", ch.jar.toHeader());
-            Http.Response r = Http.get(ch.pollUrl, h, 20000);
-            ch.jar.updateFromSetCookies(r.setCookies);
+            Http.Response r = Http.get(ch.pollUrl, h, 25000);
             Map<String, Object> d = Json.parseObject(stripPrefix(r.body));
             String code = Json.str(d, "code");
-            if (code.isEmpty() || "0".equals(code)) {
-                // 长轮询超时/无结果：仍等待
-                out.state = "NEW";
+            if ("70031".equals(code)) {
+                out.state = "EXPIRED";
+                out.message = "二维码已过期";
                 return out;
             }
+            if ("70032".equals(code)) {
+                out.state = "CANCELED";
+                out.message = "已在手机上取消";
+                return out;
+            }
+            if ("0".equals(code)) {
+                String callback = Json.str(d, "location");
+                if (!callback.startsWith("https://") || !callback.contains("/sts")) {
+                    // 0 但还没有回调地址：仍按等待处理
+                    out.state = "NEW";
+                    return out;
+                }
+                String nonce = Json.str(d, "nonce");
+                String ssecurity = Json.str(d, "ssecurity");
+                if (!nonce.isEmpty() && !ssecurity.isEmpty()) {
+                    String sig = Crypto.sha1Base64("nonce=" + nonce + "&" + ssecurity);
+                    callback += (callback.contains("?") ? "&" : "?") + "clientSign=" + enc(sig) + "&_userIdNeedEncrypt=true";
+                }
+                Map<String, String> h2 = new LinkedHashMap<>();
+                h2.put("Accept", "application/json,text/plain,*/*");
+                Http.Response cb = Http.get(callback, h2, 15000);
+                Mtop.CookieJar cj = new Mtop.CookieJar();
+                cj.updateFromSetCookies(cb.setCookies);
+                String token = cj.get("assistant_serviceToken");
+                if (token == null || token.isEmpty()) token = cj.get("serviceToken");
+                String user = Json.str(d, "cUserId");
+                if (user.isEmpty()) user = cj.get("cUserId");
+                if (token == null || token.isEmpty() || user == null || user.isEmpty()) {
+                    out.state = "ERROR";
+                    out.message = "小米未签发快递服务会话";
+                    return out;
+                }
+                out.state = "CONFIRMED";
+                out.serviceToken = token;
+                out.cUserId = user;
+                return out;
+            }
+            // 其它返回码：按描述判断，否则继续等待
             String desc = Json.str(d, "desc");
             if (desc.isEmpty()) desc = Json.str(d, "description");
-            if (code.equals("70016") || desc.toLowerCase().contains("pending") || code.equals("1")) {
-                out.state = "NEW";
-                return out;
-            }
             String reason = desc.toLowerCase();
             if (reason.contains("expired") || reason.contains("过期") || reason.contains("失效")) {
                 out.state = "EXPIRED";
@@ -397,37 +432,10 @@ public final class XiaomiExpressClient {
                 out.message = "已在手机上取消";
                 return out;
             }
-            // 其它非 0 码：检查是否已有 location（确认登录）
-            String callback = Json.str(d, "location");
-            if (callback.isEmpty() || !callback.startsWith("https://api.assistant.miui.com/sts")) {
-                out.state = "NEW";
-                return out;
-            }
-            String nonce = Json.str(d, "nonce");
-            String ssecurity = Json.str(d, "ssecurity");
-            if (!nonce.isEmpty() && !ssecurity.isEmpty()) {
-                String sig = Crypto.sha1Base64("nonce=" + nonce + "&" + ssecurity);
-                callback += (callback.contains("?") ? "&" : "?") + "clientSign=" + enc(sig) + "&_userIdNeedEncrypt=true";
-            }
-            Map<String, String> h2 = new LinkedHashMap<>();
-            h2.put("Accept", "application/json,text/plain,*/*");
-            Http.Response cb = Http.get(callback, h2, 15000);
-            Mtop.CookieJar cj = new Mtop.CookieJar();
-            cj.updateFromSetCookies(cb.setCookies);
-            String token = cj.get("assistant_serviceToken");
-            if (token == null || token.isEmpty()) token = cj.get("serviceToken");
-            String user = Json.str(d, "cUserId");
-            if (user.isEmpty()) user = cj.get("cUserId");
-            if (token == null || token.isEmpty() || user == null || user.isEmpty()) {
-                out.state = "ERROR";
-                out.message = "小米未签发快递服务会话";
-                return out;
-            }
-            out.state = "CONFIRMED";
-            out.serviceToken = token;
-            out.cUserId = user;
+            out.state = "NEW";
             return out;
         } catch (IOException e) {
+            // 长轮询挂起直到读超时：说明还没人扫码确认
             out.state = "NEW";
             return out;
         }

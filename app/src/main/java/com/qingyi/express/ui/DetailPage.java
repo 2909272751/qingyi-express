@@ -379,15 +379,6 @@ public class DetailPage {
             }
             card.addView(row);
         }
-        long t = p.stationInAt > 0 ? p.stationInAt : com.qingyi.express.core.StatusMapper.parseTime(p.updatedAt);
-        if (t > 0 && p.isPickup()) {
-            long days = (System.currentTimeMillis() - t) / 86400_000L;
-            if (days >= 1) {
-                TextView age = Ui.text(activity, days >= 3 ? "⚠ 已在站 " + days + " 天，驿站通常保管 3–5 天，尽快去取" : "最早一件到站 " + days + " 天", 12, days >= 3 ? Ui.seal() : Ui.ink2(), days >= 3);
-                age.setPadding(0, Ui.dpi(activity, 8), 0, 0);
-                card.addView(age);
-            }
-        }
         return card;
     }
 

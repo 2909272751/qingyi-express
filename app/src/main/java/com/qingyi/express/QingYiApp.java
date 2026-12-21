@@ -10,6 +10,7 @@ import android.os.Looper;
 
 import com.qingyi.express.core.CainiaoClient;
 import com.qingyi.express.core.FengchaoClient;
+import com.qingyi.express.core.PddClient;
 import com.qingyi.express.core.XiaomiExpressClient;
 import com.qingyi.express.core.Carriers;
 import com.qingyi.express.core.Detector;
@@ -27,7 +28,9 @@ import com.qingyi.express.refresh.AlarmScheduler;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -520,6 +523,85 @@ public final class QingYiApp extends Application {
         return n;
     }
 
+    /** 同步拼多多：订单列表（内嵌 rawData）+ 驿站取件码 */
+    public int syncPddNow() {
+        Config cfg = store.getConfig();
+        if (cfg.pddCookie == null || cfg.pddCookie.isEmpty()) return -1;
+        PddClient.FetchResult fr = PddClient.fetchOrders(cfg.pddCookie);
+        if (!fr.ok) {
+            if (fr.expired) {
+                cfg.pddCookie = "";
+                store.saveConfig(cfg);
+                lastSyncExpired = true;
+            }
+            return fr.expired ? -2 : -1;
+        }
+        // 驿站取件码（可选增强）
+        Map<String, String[]> codes = new LinkedHashMap<>();
+        try {
+            codes = PddClient.fetchStationCodes(cfg.pddCookie);
+        } catch (Exception ignored) {
+        }
+        int n = 0;
+        for (PackageItem p : fr.items) {
+            String[] sc = codes.get(p.trackingNumber);
+            if (sc != null) {
+                if (!sc[0].isEmpty()) {
+                    p.pickupCode = sc[0];
+                    p.pickupCodeState = "ok";
+                    p.status = Status.PICKUP;
+                }
+                if (!sc[1].isEmpty()) p.stationName = sc[1];
+            }
+            store.upsertFromChannel(p, "pdd", "拼多多");
+            n++;
+        }
+        // 驿站里存在但订单列表没有的包裹（补入）
+        for (Map.Entry<String, String[]> e : codes.entrySet()) {
+            String tracking = e.getKey();
+            if (store.byNumber(tracking) != null) continue;
+            PackageItem p = new PackageItem();
+            p.trackingNumber = tracking;
+            p.carrierName = "拼多多快递";
+            p.status = e.getValue()[0].isEmpty() ? Status.IN_TRANSIT : Status.PICKUP;
+            p.pickupCode = e.getValue()[0];
+            p.pickupCodeState = p.pickupCode.isEmpty() ? "" : "ok";
+            p.stationName = e.getValue()[1];
+            p.title = "拼多多驿站包裹";
+            p.source = "pdd";
+            p.sourceLabel = "拼多多";
+            p.fromCainiao = true;
+            p.channel = "pdd";
+            p.accountLabel = "拼多多";
+            p.fetchedAt = Store.nowIso();
+            p.updatedAt = p.fetchedAt;
+            store.upsertFromChannel(p, "pdd", "拼多多");
+            n++;
+        }
+        return n;
+    }
+
+    /** 拼多多扫码登录成功后：保存 Cookie 并立即同步 */
+    public void pddFinishLogin(final String cookie, final XiaomiLoginCallback cb) {
+        net.execute(new Runnable() {
+            @Override
+            public void run() {
+                Config cfg = store.getConfig();
+                cfg.pddCookie = cookie;
+                cfg.pddAccount = "拼多多";
+                store.saveConfig(cfg);
+                final int n = syncPddNow();
+                notifyDataChanged();
+                if (n < 0) {
+                    final String err = lastSyncMessage.isEmpty() ? "拼多多同步失败，请重试" : lastSyncMessage;
+                    main.post(() -> cb.onDone(false, err));
+                } else {
+                    main.post(() -> cb.onDone(true, "拼多多同步成功，" + n + " 条"));
+                }
+            }
+        });
+    }
+
     // ---------- 全量同步（菜鸟 + 刷新未签收） ----------
 
     public void syncAll(final Callback<String> cb) {
@@ -561,13 +643,24 @@ public final class QingYiApp extends Application {
                     } catch (Exception ignored) {
                     }
                 }
-                if (cfg.xiaomiUserId != null && !cfg.xiaomiUserId.isEmpty() && cfg.xiaomiPassToken != null && !cfg.xiaomiPassToken.isEmpty()) {
+                if (cfg.xiaomiUserId != null && !cfg.xiaomiUserId.isEmpty() && cfg.xiaomiServiceToken != null && !cfg.xiaomiServiceToken.isEmpty()) {
                     try {
                         int n = syncXiaomiNow();
                         if (n >= 0) {
                             okAny = true;
                             if (msg.length() > 0) msg.append("，");
                             msg.append("小米快递 ").append(n).append(" 条");
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+                if (cfg.pddCookie != null && !cfg.pddCookie.isEmpty()) {
+                    try {
+                        int n = syncPddNow();
+                        if (n >= 0) {
+                            okAny = true;
+                            if (msg.length() > 0) msg.append("，");
+                            msg.append("拼多多 ").append(n).append(" 条");
                         }
                     } catch (Exception ignored) {
                     }

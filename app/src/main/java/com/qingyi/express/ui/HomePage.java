@@ -62,6 +62,11 @@ public class HomePage {
         // 顶栏
         LinearLayout top = Ui.row(activity);
         top.setPadding(Ui.dpi(activity, 18), Ui.dpi(activity, 14), Ui.dpi(activity, 14), Ui.dpi(activity, 6));
+        android.widget.ImageView logo = new android.widget.ImageView(activity);
+        logo.setImageResource(R.drawable.ic_logo);
+        LinearLayout.LayoutParams llp = Ui.lp(Ui.dpi(activity, 38), Ui.dpi(activity, 38));
+        llp.rightMargin = Ui.dpi(activity, 10);
+        top.addView(logo, llp);
         LinearLayout brandCol = Ui.column(activity);
         TextView brand = Ui.text(activity, "轻驿", 21, Ui.ink(), true);
         TextView sub = Ui.text(activity, "快递聚合 · 自动识别", 11.5f, Ui.ink3(), false);
@@ -282,7 +287,7 @@ public class HomePage {
         List<PackageItem> list = new ArrayList<>();
         for (PackageItem p : all) {
             if (p.archived) continue;
-            if (filter == 1 && p.status != Status.PICKUP) continue;
+            if (filter == 1) continue; // 待取件已在上方按驿站分组展示
             if (filter == 2 && p.status != Status.DELIVERED) continue;
             if (filter == 0 && (p.status == Status.DELIVERED || p.status == Status.RETURNED || p.status == Status.PICKUP)) continue;
             if (filter == 3 && p.status == Status.PICKUP) continue; // 全部视图下待取件已在上方分组
@@ -452,20 +457,6 @@ public class HomePage {
                 TextView h = Ui.text(activity, "营业时间 " + hours, 11.5f, Ui.ink3(), false);
                 h.setPadding(Ui.dpi(activity, 4), 0, 0, Ui.dpi(activity, 4));
                 box.addView(h);
-            }
-            // 保管期提醒
-            long oldest = 0;
-            for (PackageItem p : g) {
-                long t = p.stationInAt > 0 ? p.stationInAt : com.qingyi.express.core.StatusMapper.parseTime(p.updatedAt);
-                if (t > 0 && (oldest == 0 || t < oldest)) oldest = t;
-            }
-            if (oldest > 0) {
-                long days = (System.currentTimeMillis() - oldest) / 86400_000L;
-                if (days >= 3) {
-                    TextView warn = Ui.text(activity, "⚠ 最早一件已在站 " + days + " 天，驿站通常保管 3–5 天，尽快去取", 11.5f, Ui.seal(), true);
-                    warn.setPadding(Ui.dpi(activity, 4), 0, 0, Ui.dpi(activity, 4));
-                    box.addView(warn);
-                }
             }
             for (PackageItem p : g) box.addView(pickupRow(p));
         }

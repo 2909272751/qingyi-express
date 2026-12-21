@@ -33,6 +33,8 @@ import com.qingyi.express.R;
 import com.qingyi.express.core.Carriers;
 import com.qingyi.express.core.Json;
 import com.qingyi.express.core.Model;
+import com.qingyi.express.core.Mtop;
+import com.qingyi.express.core.PddClient;
 import com.qingyi.express.core.XiaomiExpressClient;
 import com.qingyi.express.core.Model.Config;
 import com.qingyi.express.core.Model.PackageItem;
@@ -206,13 +208,24 @@ public class ChannelsPage {
 
         // 5) 拼多多
         LinearLayout c5 = card();
-        c5.addView(channelHeader("拼多多", "用手机拼多多 App 扫码登录（不挤掉手机 App），从「我的订单」提取运单号与取件码", R.drawable.ic_package, cfg.pddEnabled ? "已启用" : "已关闭", cfg.pddEnabled));
-        c5.addView(buttonRow("扫码登录拼多多并同步订单", Ui.jade(), new View.OnClickListener() {
+        boolean pdd = cfg.pddCookie != null && !cfg.pddCookie.isEmpty();
+        c5.addView(channelHeader("拼多多", "用手机拼多多 App 扫码登录（不挤掉手机 App），同步订单运单号、取件码与商品图", R.drawable.ic_package, pdd ? "已登录" : "未登录", pdd));
+        LinearLayout pddBtns = Ui.row(activity);
+        pddBtns.addView(button(pdd ? "重新扫码登录" : "扫码登录拼多多", Ui.jade(), new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 openOverlay("pdd");
             }
-        }));
+        }), Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        if (pdd) {
+            pddBtns.addView(button("立即同步拼多多", Ui.jadeSoft(), Ui.jade(), new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    syncPdd();
+                }
+            }), Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        }
+        c5.addView(pddBtns);
         content.addView(c5);
 
         // 6) 说明：其它渠道
@@ -443,6 +456,28 @@ public class ChannelsPage {
         });
     }
 
+    private void syncPdd() {
+        Toast.makeText(activity, "正在同步拼多多…", Toast.LENGTH_SHORT).show();
+        QingYiApp.get().net.execute(new Runnable() {
+            @Override
+            public void run() {
+                final int n = QingYiApp.get().syncPddNow();
+                QingYiApp.get().notifyDataChanged();
+                activity.runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (n >= 0) {
+                            Toast.makeText(activity, "拼多多同步 " + n + " 条", Toast.LENGTH_SHORT).show();
+                        } else {
+                            Toast.makeText(activity, "拼多多同步失败，请重新扫码登录", Toast.LENGTH_LONG).show();
+                        }
+                        rebuild();
+                    }
+                });
+            }
+        });
+    }
+
     // ---------- WebView 覆盖层（京东电脑版 / 拼多多扫码 / 小米扫码） ----------
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -517,14 +552,8 @@ public class ChannelsPage {
                     }
                 } else if ("pdd".equals(overlayMode)) {
                     if (url.contains("yangkeduo.com") && !url.contains("login")) {
-                        overlayStatus.setText("已登录拼多多，正在提取订单…");
-                        step = 0;
-                        handler.postDelayed(new Runnable() {
-                            @Override
-                            public void run() {
-                                runPddSteps();
-                            }
-                        }, 1800);
+                        overlayStatus.setText("已登录，正在同步订单…");
+                        finishPddLogin();
                     } else if (url.contains("login")) {
                         overlayStatus.setText("拼多多扫码登录");
                         if (!pddQrClicked) {
@@ -626,13 +655,12 @@ public class ChannelsPage {
             webView.loadUrl(OrderHarvester.JD_PC_LOGIN);
         } else if ("pdd".equals(mode)) {
             overlayStatus.setText("拼多多扫码登录");
-            overlayAction.setText("完成并同步");
-            // 电脑 UA 的登录页有「手机登录 / 扫码登录」两个标签，扫码用手机拼多多 App 确认，不会挤掉手机端登录
+            overlayAction.setText("我已完成登录");
+            // 电脑 UA 的登录页才有「手机登录 / 扫码登录」两个标签；扫码用手机拼多多 App 确认
             webView.getSettings().setUserAgentString(OrderHarvester.PC_UA);
             webView.getSettings().setUseWideViewPort(false);
             webView.getSettings().setLoadWithOverviewMode(false);
             try {
-                // 只清拼多多域 Cookie，避免复用死会话
                 CookieManager cm = CookieManager.getInstance();
                 for (String host : new String[]{"https://mobile.yangkeduo.com", "https://yangkeduo.com"}) {
                     String c = cm.getCookie(host);
@@ -646,7 +674,13 @@ public class ChannelsPage {
                 cm.flush();
             } catch (Throwable ignored) {
             }
-            webView.loadUrl(OrderHarvester.PDD_LOGIN);
+            webView.loadUrl("https://mobile.yangkeduo.com/login.html?_x_no_login_launch=1&from=" + Uri.encode(OrderHarvester.PDD_ORDERS));
+            handler.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if ("pdd".equals(overlayMode)) pollPddLogin();
+                }
+            }, 2500);
         } else if ("xiaomi".equals(mode)) {
             overlayStatus.setText("小米账号扫码授权");
             overlayAction.setText("刷新二维码");
@@ -673,9 +707,7 @@ public class ChannelsPage {
             overlayStatus.setText("正在提取京东订单…");
             webView.loadUrl(OrderHarvester.JD_PC_ORDERS);
         } else if ("pdd".equals(overlayMode)) {
-            overlayStatus.setText("正在提取拼多多订单…");
-            webView.getSettings().setUserAgentString(OrderHarvester.PC_UA);
-            webView.loadUrl(OrderHarvester.PDD_ORDERS);
+            finishPddLogin();
         } else if ("xiaomi".equals(overlayMode)) {
             startXiaomiQr();
         }
@@ -683,18 +715,75 @@ public class ChannelsPage {
 
     // ----- 拼多多 -----
 
+    private String pddCookieHeader() {
+        Mtop.CookieJar jar = new Mtop.CookieJar();
+        try {
+            CookieManager cm = CookieManager.getInstance();
+            cm.flush();
+            for (String host : new String[]{"https://mobile.yangkeduo.com", "https://yangkeduo.com", "https://api.pinduoduo.com"}) {
+                String c = cm.getCookie(host);
+                if (c != null && !c.isEmpty()) jar.load(c);
+            }
+        } catch (Throwable ignored) {
+        }
+        return jar.toHeader();
+    }
+
+    private void pollPddLogin() {
+        if (!"pdd".equals(overlayMode)) return;
+        String cookie = pddCookieHeader();
+        if (PddClient.hasLogin(cookie)) {
+            finishPddLogin();
+            return;
+        }
+        String url = webView.getUrl();
+        if (url != null && url.contains("yangkeduo.com") && !url.contains("login") && !url.contains("login.html")) {
+            // 已跳离登录页但还没拿到完整 Cookie：稍后再试
+        }
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                pollPddLogin();
+            }
+        }, 1500);
+    }
+
     private void clickPddQrTab(final int attempt) {
         webView.evaluateJavascript("(function(){var els=[].slice.call(document.querySelectorAll('div,span,a,button,p'));for(var i=0;i<els.length;i++){var t=(els[i].textContent||'').trim();if(t==='扫码登录'&&els[i].getClientRects().length){els[i].click();return 'ok';}}return 'no';})()", new android.webkit.ValueCallback<String>() {
             @Override
             public void onReceiveValue(String value) {
                 boolean ok = value != null && value.contains("ok");
-                if (!ok && attempt < 6 && "pdd".equals(overlayMode)) {
+                if (!ok && attempt < 10 && "pdd".equals(overlayMode)) {
                     handler.postDelayed(new Runnable() {
                         @Override
                         public void run() {
                             clickPddQrTab(attempt + 1);
                         }
-                    }, 1200);
+                    }, 1500);
+                }
+            }
+        });
+    }
+
+    private void finishPddLogin() {
+        if (!"pdd".equals(overlayMode)) return;
+        String cookie = pddCookieHeader();
+        if (!PddClient.hasLogin(cookie)) {
+            overlayStatus.setText("还没有检测到拼多多登录态，请先扫码并确认");
+            Toast.makeText(activity, "还没有检测到拼多多登录态，请先在页面完成扫码登录", Toast.LENGTH_LONG).show();
+            return;
+        }
+        handler.removeCallbacksAndMessages(null);
+        overlayStatus.setText("登录成功，正在同步拼多多订单…");
+        QingYiApp.get().pddFinishLogin(cookie, new QingYiApp.XiaomiLoginCallback() {
+            @Override
+            public void onDone(boolean ok, String message) {
+                Toast.makeText(activity, message, ok ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show();
+                if (ok) {
+                    closeOverlay();
+                    rebuild();
+                } else {
+                    overlayStatus.setText(message);
                 }
             }
         });

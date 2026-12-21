@@ -71,7 +71,10 @@ public class MainActivity extends Activity implements HomePage.Host, DetailPage.
         handleIntent(getIntent());
         // 首次进入：若有登录态则后台静默同步一次
         QingYiApp app = QingYiApp.get();
-        if (!app.store.getConfig().cainiaoCookie.isEmpty() && app.lastSyncAt() == 0) {
+        com.qingyi.express.core.Model.Config bootCfg = app.store.getConfig();
+        boolean anyChannel = !bootCfg.cainiaoCookie.isEmpty() || !bootCfg.fengchaoToken.isEmpty()
+                || !bootCfg.xiaomiServiceToken.isEmpty() || !bootCfg.pddCookie.isEmpty();
+        if (anyChannel && app.lastSyncAt() == 0) {
             app.syncAll(null);
         }
     }

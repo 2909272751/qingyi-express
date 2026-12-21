@@ -5,6 +5,7 @@ import com.qingyi.express.core.CainiaoClient;
 import com.qingyi.express.core.Carriers;
 import com.qingyi.express.core.Crypto;
 import com.qingyi.express.core.FengchaoClient;
+import com.qingyi.express.core.PddClient;
 import com.qingyi.express.core.XiaomiExpressClient;
 import com.qingyi.express.core.Detector;
 import com.qingyi.express.core.Json;
@@ -532,6 +533,32 @@ public final class CoreSelfTest {
         }
         XiaomiExpressClient.QrPoll badPoll = XiaomiExpressClient.pollQr(null);
         eq(badPoll.state, "ERROR", "xiaomi qr: null challenge -> error");
+
+        // 4b) 拼多多：订单页 rawData 解析（模拟 HTML）
+        String pddHtml = "<html><script>window.rawData={\"ordersStore\":{\"uid\":\"123\",\"orders\":["
+                + "{\"orderSn\":\"261220-123456789\",\"trackingNumber\":\"73123456789012\",\"shippingName\":\"中通快递\",\"orderStatusPrompt\":\"待收货\",\"shippingTime\":\"2026-12-20 10:00:00\",\"receiveTime\":\"0\",\"orderGoods\":[{\"goodsName\":\"卫仕猫粮\",\"thumbUrl\":\"https://img.pddpic.com/a.jpg\"}]},"
+                + "{\"orderSn\":\"261220-123456790\",\"trackingNumber\":\"YT7652719131542\",\"shippingName\":\"圆通速递\",\"orderStatusPrompt\":\"交易成功\",\"shippingTime\":\"2026-12-18 10:00:00\",\"receiveTime\":\"2026-12-19 12:00:00\",\"orderGoods\":[{\"goodsName\":\"包装饮用水\",\"imageUrl\":\"//img.pddpic.com/b.jpg\"}]},"
+                + "{\"orderSn\":\"261220-123456791\",\"trackingNumber\":\"261220-123456791\",\"shippingName\":\"\",\"orderStatusPrompt\":\"待发货\",\"orderGoods\":[]},"
+                + "{\"orderSn\":\"261220-123456792\",\"trackingNumber\":\"SF1234567890123\",\"shippingName\":\"顺丰速运\",\"orderStatusPrompt\":\"已取消\",\"orderGoods\":[]}"
+                + "]}};</script></html>";
+        List<PackageItem> pddOrders = PddClient.parseOrdersHtml(pddHtml);
+        check(pddOrders != null, "pdd rawData: parsed");
+        eq(pddOrders.size(), 2, "pdd rawData: 2 valid orders (no-tracking and canceled skipped)");
+        eq(pddOrders.get(0).trackingNumber, "73123456789012", "pdd rawData: number");
+        eq(pddOrders.get(0).carrierCode, "zhongtong", "pdd rawData: carrier");
+        eq(pddOrders.get(0).title, "卫仕猫粮", "pdd rawData: title");
+        eq(pddOrders.get(0).imageUrl, "https://img.pddpic.com/a.jpg", "pdd rawData: image");
+        eq(pddOrders.get(0).status, Status.IN_TRANSIT, "pdd rawData: transit");
+        eq(pddOrders.get(1).status, Status.DELIVERED, "pdd rawData: delivered");
+        eq(pddOrders.get(1).imageUrl, "https://img.pddpic.com/b.jpg", "pdd rawData: protocol-relative image fixed");
+        check(PddClient.hasLogin("PDDAccessToken=abc; pdd_user_id=1") , "pdd hasLogin");
+        check(!PddClient.hasLogin("foo=bar"), "pdd hasLogin false");
+        PddClient.FetchResult noCookie = PddClient.fetchOrders("");
+        eq(noCookie.ok, false, "pdd fetchOrders: no cookie rejected");
+        eq(noCookie.expired, true, "pdd fetchOrders: no cookie expired");
+
+        // 4c) 小米扫码：pollQr(null) 报错；poll 成功判定在 pollQr 注释中说明（code=0 → CONFIRMED）
+        eq(XiaomiExpressClient.pollQr(null).state, "ERROR", "xiaomi poll null");
 
         // 5) 菜鸟 queryGoods：空参数安全返回
         eq(CainiaoClient.queryGoods("", "SF1234567890123"), null, "cainiao goods: empty cookie null");

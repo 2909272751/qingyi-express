@@ -310,6 +310,8 @@ public final class Model {
         // 京东 / 拼多多（应用内 WebView 登录后从订单页提取）
         public boolean jdEnabled = true;
         public boolean pddEnabled = true;
+        public String pddCookie = "";      // 拼多多登录 Cookie（PDDAccessToken + pdd_user_id）
+        public String pddAccount = "";
 
         public Map<String, Object> toMap() {
             Map<String, Object> m = new LinkedHashMap<>();
@@ -340,6 +342,8 @@ public final class Model {
             m.put("xiaomiPhones", xiaomiPhones);
             m.put("jdEnabled", jdEnabled);
             m.put("pddEnabled", pddEnabled);
+            m.put("pddCookie", pddCookie);
+            m.put("pddAccount", pddAccount);
             return m;
         }
 
@@ -373,6 +377,8 @@ public final class Model {
             c.xiaomiPhones = Json.str(m, "xiaomiPhones");
             c.jdEnabled = Json.bool(m, "jdEnabled", true);
             c.pddEnabled = Json.bool(m, "pddEnabled", true);
+            c.pddCookie = Json.str(m, "pddCookie");
+            c.pddAccount = Json.str(m, "pddAccount");
             return c;
         }
     }
