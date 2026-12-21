@@ -155,12 +155,13 @@ public final class CainiaoClient {
         it.sourceLabel = "菜鸟账号";
         it.fromCainiao = true;
         it.accountLabel = account;
-        // 商品标题
+        // 商品标题与图片（packageItem[].itemTitle + 图片字段）
         for (Object o : Json.list(p, "packageItem")) {
             Map<String, Object> pi = Json.obj(o);
             String title = Json.str(pi, "itemTitle");
             if (!title.isEmpty()) {
                 it.title = title;
+                it.imageUrl = firstNonEmpty(pi, "itemPic", "picUrl", "pic", "imageUrl", "imgUrl", "itemPicUrl", "smallPic", "mainPic");
                 break;
             }
         }
@@ -269,6 +270,66 @@ public final class CainiaoClient {
         return out;
     }
 
+    /** 菜鸟商品溯源结果 */
+    public static final class GoodsInfo {
+        public String name = "";
+        public String imageUrl = "";
+        public int quantity = 0;
+    }
+
+    /**
+     * 菜鸟商品溯源：mtop.taobao.logisticstracedetailservice.queryalltrace
+     * 需要淘宝买家登录态（游客只有轨迹，没有 packageItems）。
+     * 返回运单号对应的商品名与图片（packageItems[].goodsName / itemPic）。
+     */
+    public static GoodsInfo queryGoods(String cookieRaw, String mailNo) {
+        if (cookieRaw == null || cookieRaw.isEmpty() || mailNo == null || mailNo.isEmpty()) return null;
+        Mtop.CookieJar jar = new Mtop.CookieJar(cookieRaw);
+        String api = "mtop.taobao.logisticstracedetailservice.queryalltrace";
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("mailNo", mailNo);
+        data.put("appName", "GUOGUO");
+        data.put("actor", "RECEIVER");
+        data.put("isAccoutOut", true);
+        data.put("isShowConsignDetail", true);
+        data.put("ignoreInvalidNode", true);
+        data.put("isUnique", true);
+        data.put("isStandard", true);
+        data.put("isShowItem", true);
+        data.put("isShowTemporalityService", true);
+        data.put("isShowCommonService", true);
+        data.put("isStandardActionCode", true);
+        data.put("isOrderByAction", true);
+        data.put("isShowExpressMan", true);
+        data.put("isShowProgressbar", true);
+        data.put("isShowLastOneService", true);
+        data.put("isShowServiceProvider", true);
+        data.put("isShowDeliveryProgress", true);
+        Mtop.Result r = Mtop.call(jar, api, data, "acs.m.taobao.com", "2.3.18", "https://page.cainiao.com/");
+        if (!r.success) return null;
+        Map<String, Object> root = r.json;
+        Map<String, Object> d = Json.map(root, "data");
+        for (Object po : Json.list(d, "result")) {
+            Map<String, Object> parcel = Json.obj(po);
+            String pm = Json.str(parcel, "mailNo");
+            if (!pm.isEmpty() && !pm.equalsIgnoreCase(mailNo)) continue;
+            Map<String, Object> attr = Json.map(parcel, "extPackageAttr");
+            if ("false".equalsIgnoreCase(Json.str(attr, "isBuyer"))) continue;
+            for (Object io : Json.list(parcel, "packageItems")) {
+                Map<String, Object> item = Json.obj(io);
+                String name = Json.str(item, "goodsName").trim();
+                if (name.isEmpty()) continue;
+                GoodsInfo g = new GoodsInfo();
+                g.name = name;
+                g.imageUrl = firstNonEmpty(item, "itemPic", "allPicUrl", "picUrl", "pic", "imageUrl");
+                Object q = item.get("goodsQuantity");
+                g.quantity = q instanceof Number ? ((Number) q).intValue() : 0;
+                return g;
+            }
+        }
+        return null;
+    }
+
     /** 轻量校验登录态（只拉第一页） */
     public static Mtop.Result check(String cookieRaw) {
         Mtop.CookieJar jar = new Mtop.CookieJar(cookieRaw);
@@ -278,6 +339,17 @@ public final class CainiaoClient {
         payload.put("currentPage", "1");
         payload.put("pageSize", "5");
         return Mtop.call(jar, API_LIST, payload, Mtop.HOST_ACS, "2.6.1", Mtop.REFERER_GUOGUO);
+    }
+
+    private static String firstNonEmpty(Map<String, Object> m, String... keys) {
+        for (String k : keys) {
+            String v = Json.str(m, k).trim();
+            if (!v.isEmpty() && !"null".equals(v)) {
+                if (v.startsWith("//")) v = "https:" + v;
+                return v;
+            }
+        }
+        return "";
     }
 
     /** 仅供测试：缩短分页间隔，避免模拟网关测试耗时过长 */

@@ -54,6 +54,7 @@ public final class CoreSelfTest {
         testMtopSign();
         testCainiaoEndToEnd();
         testChannels();
+        testImagesAndPcLogin();
         if (online) testOnline();
         System.out.println("CoreSelfTest PASS, checks=" + checks);
     }
@@ -481,6 +482,60 @@ public final class CoreSelfTest {
         eq(c2.fengchaoToken, "fc-token", "config: fengchao token roundtrip");
         eq(c2.xiaomiUserId, "u1", "config: xiaomi user roundtrip");
         eq(c2.xiaomiPhones, "13800001111", "config: xiaomi phones roundtrip");
+    }
+
+    /** 商品图片、京东电脑版订单解析、小米扫码挑战（离线结构） */
+    private static void testImagesAndPcLogin() throws Exception {
+        // 1) PackageItem.imageUrl 往返
+        PackageItem p = new PackageItem();
+        p.trackingNumber = "SF1234567890123";
+        p.title = "蓝牙耳机";
+        p.imageUrl = "https://img.alicdn.com/abc.jpg";
+        PackageItem back = PackageItem.fromMap(Json.parseObject(Json.stringify(p.toMap())));
+        eq(back.imageUrl, "https://img.alicdn.com/abc.jpg", "imageUrl roundtrip");
+        eq(back.title, "蓝牙耳机", "title roundtrip");
+
+        // 2) 京东/拼多多卡片解析带 image
+        String jdRaw = "{\"items\":[{\"orderId\":\"301234567890\",\"statusHint\":\"待收货\",\"shopName\":\"某某旗舰店\",\"itemTitle\":\"蓝牙耳机\",\"delivery\":\"【中通快递】运单号 73123456789012 已到达杭州转运中心\",\"image\":\"https://img10.360buyimg.com/n1/jfs/t1/a.jpg\"}]}";
+        List<PackageItem> jd = com.qingyi.express.ui.OrderHarvester.parse("jd", "京东", jdRaw);
+        eq(jd.size(), 1, "jd image: 1 item");
+        eq(jd.get(0).imageUrl, "https://img10.360buyimg.com/n1/jfs/t1/a.jpg", "jd image: url kept");
+        String pddRaw = "{\"items\":[{\"orderSn\":\"261220-123456789\",\"text\":\"卫仕猫粮 已发货 中通快递 73123456789012 已到达 杭州余杭文一西路菜鸟驿站 取件码 8-2-1105\",\"image\":\"https://img.pddpic.com/abc.jpg\"}]}";
+        List<PackageItem> pdd = com.qingyi.express.ui.OrderHarvester.parse("pdd", "拼多多", pddRaw);
+        eq(pdd.size(), 1, "pdd image: 1 item");
+        eq(pdd.get(0).imageUrl, "https://img.pddpic.com/abc.jpg", "pdd image: url kept");
+
+        // 3) 京东电脑版订单卡片解析
+        String pcRaw = "{\"state\":\"orders\",\"title\":\"我的订单\",\"items\":["
+                + "{\"title\":\"Apple iPhone 16 Pro 手机壳\",\"image\":\"https://img10.360buyimg.com/n1/jfs/t1/x.jpg\",\"status\":\"待收货\",\"logistics\":\"【顺丰速运】物流单号：SF1234567890123 快件已到达上海转运中心\",\"codes\":[\"SF1234567890123\"],\"carrier\":\"顺丰速运\",\"pickupCode\":\"\"},"
+                + "{\"title\":\"卫仕猫粮\",\"image\":\"https://img10.360buyimg.com/n1/jfs/t1/y.jpg\",\"status\":\"待取件\",\"logistics\":\"中通快递 运单号 73123456789012 已到达菜鸟驿站 取件码 5-1-2038\",\"codes\":[\"73123456789012\"],\"carrier\":\"中通快递\",\"pickupCode\":\"5-1-2038\"},"
+                + "{\"title\":\"无单号商品\",\"status\":\"待发货\",\"logistics\":\"等待发货\",\"codes\":[],\"carrier\":\"\",\"pickupCode\":\"\"}]}";
+        List<PackageItem> pc = com.qingyi.express.ui.OrderHarvester.parseJdPc(pcRaw);
+        eq(pc.size(), 2, "jd pc: 2 items with tracking/code (one without skipped)");
+        eq(pc.get(0).trackingNumber, "SF1234567890123", "jd pc: sf number");
+        eq(pc.get(0).carrierCode, "shunfeng", "jd pc: sf carrier");
+        eq(pc.get(0).title, "Apple iPhone 16 Pro 手机壳", "jd pc: title");
+        eq(pc.get(0).imageUrl, "https://img10.360buyimg.com/n1/jfs/t1/x.jpg", "jd pc: image");
+        eq(pc.get(0).status, Status.IN_TRANSIT, "jd pc: transit status");
+        eq(pc.get(1).pickupCode, "5-1-2038", "jd pc: pickup code");
+        eq(pc.get(1).status, Status.PICKUP, "jd pc: pickup status");
+        eq(pc.get(1).carrierCode, "zhongtong", "jd pc: zto carrier");
+
+        // 4) 小米扫码挑战：离线调用应返回结构化结果（不崩溃）
+        XiaomiExpressClient.QrChallenge ch = XiaomiExpressClient.createQrChallenge();
+        if (ch.ok) {
+            check(ch.qrPng != null && ch.qrPng.length > 500, "xiaomi qr: png bytes");
+            check(ch.qrPng[0] == (byte) 0x89 && ch.qrPng[1] == 'P', "xiaomi qr: png magic");
+            check(ch.pollUrl.startsWith("https://"), "xiaomi qr: poll url");
+        } else {
+            check(!ch.error.isEmpty(), "xiaomi qr: error message present");
+        }
+        XiaomiExpressClient.QrPoll badPoll = XiaomiExpressClient.pollQr(null);
+        eq(badPoll.state, "ERROR", "xiaomi qr: null challenge -> error");
+
+        // 5) 菜鸟 queryGoods：空参数安全返回
+        eq(CainiaoClient.queryGoods("", "SF1234567890123"), null, "cainiao goods: empty cookie null");
+        eq(CainiaoClient.queryGoods("unb=1", ""), null, "cainiao goods: empty mailNo null");
     }
 
     /** 在线测试：真实请求公共数据源 / 识别接口 / 菜鸟登录态校验 */

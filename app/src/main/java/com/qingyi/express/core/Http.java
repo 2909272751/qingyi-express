@@ -22,12 +22,14 @@ public final class Http {
     public static final class Response {
         public final int code;
         public final String body;
+        public final byte[] raw;
         public final Map<String, String> headers;
         public final List<String> setCookies;
 
-        Response(int code, String body, Map<String, String> headers, List<String> setCookies) {
+        Response(int code, String body, byte[] raw, Map<String, String> headers, List<String> setCookies) {
             this.code = code;
             this.body = body;
+            this.raw = raw;
             this.headers = headers;
             this.setCookies = setCookies;
         }
@@ -42,6 +44,14 @@ public final class Http {
         if (headers != null) h.putAll(headers);
         h.put("Content-Type", "application/x-www-form-urlencoded;charset=UTF-8");
         return request("POST", url, h, form, timeoutMs);
+    }
+
+    /** POST 原始 JSON 正文（Content-Type: application/json） */
+    public static Response postJson(String url, Map<String, String> headers, String json, int timeoutMs) throws IOException {
+        Map<String, String> h = new LinkedHashMap<>();
+        if (headers != null) h.putAll(headers);
+        h.put("Content-Type", "application/json;charset=UTF-8");
+        return request("POST", url, h, json, timeoutMs);
     }
 
     private static Response request(String method, String url, Map<String, String> headers, String body, int timeoutMs) throws IOException {
@@ -69,7 +79,8 @@ public final class Http {
             }
             int code = conn.getResponseCode();
             InputStream is = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
-            String text = is == null ? "" : readAll(is);
+            byte[] raw = is == null ? new byte[0] : readAllBytes(is);
+            String text = new String(raw, StandardCharsets.UTF_8);
             Map<String, String> hs = new LinkedHashMap<>();
             List<String> cookies = new java.util.ArrayList<>();
             for (Map.Entry<String, List<String>> e : conn.getHeaderFields().entrySet()) {
@@ -81,17 +92,17 @@ public final class Http {
                     hs.put(k.toLowerCase(), e.getValue().get(0));
                 }
             }
-            return new Response(code, text, hs, cookies);
+            return new Response(code, text, raw, hs, cookies);
         } finally {
             if (conn != null) conn.disconnect();
         }
     }
 
-    private static String readAll(InputStream is) throws IOException {
+    private static byte[] readAllBytes(InputStream is) throws IOException {
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         byte[] buf = new byte[8192];
         int n;
         while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
-        return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+        return bos.toByteArray();
     }
 }

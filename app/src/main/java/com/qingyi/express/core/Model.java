@@ -118,6 +118,7 @@ public final class Model {
         public String source = "";
         public String sourceLabel = "";
         public String title = "";          // 商品标题
+        public String imageUrl = "";       // 商品图片（来自渠道返回的缩略图/主图）
         public String stationName = "";    // 驿站名称
         public String stationPhone = "";
         public String stationHours = "";
@@ -166,6 +167,7 @@ public final class Model {
             m.put("source", source);
             m.put("sourceLabel", sourceLabel);
             m.put("title", title);
+            m.put("imageUrl", imageUrl);
             m.put("stationName", stationName);
             m.put("stationPhone", stationPhone);
             m.put("stationHours", stationHours);
@@ -202,6 +204,7 @@ public final class Model {
             p.source = Json.str(m, "source");
             p.sourceLabel = Json.str(m, "sourceLabel");
             p.title = Json.str(m, "title");
+            p.imageUrl = Json.str(m, "imageUrl");
             p.stationName = Json.str(m, "stationName");
             p.stationPhone = Json.str(m, "stationPhone");
             p.stationHours = Json.str(m, "stationHours");

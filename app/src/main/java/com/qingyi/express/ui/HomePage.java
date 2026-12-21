@@ -15,6 +15,7 @@ import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -478,6 +479,24 @@ public class HomePage {
         LinearLayout row = Ui.row(activity);
         row.setPadding(Ui.dpi(activity, 6), Ui.dpi(activity, 8), Ui.dpi(activity, 6), Ui.dpi(activity, 8));
         row.setBackground(Ui.rippleRound(0x00000000, Ui.dp(activity, 10)));
+        if (p.imageUrl != null && !p.imageUrl.isEmpty()) {
+            FrameLayout tb = new FrameLayout(activity);
+            int col = 0xFF0E5E4A;
+            Model.Carrier cc = com.qingyi.express.core.Carriers.byCode(p.carrierCode);
+            if (cc != null) col = cc.color;
+            TextView ph = Ui.text(activity, firstChar(p.carrierName), 12, 0xFFFFFFFF, true);
+            ph.setGravity(Gravity.CENTER);
+            ph.setBackground(Ui.round(col, Ui.dp(activity, 8)));
+            tb.addView(ph, new FrameLayout.LayoutParams(Ui.dpi(activity, 30), Ui.dpi(activity, 30)));
+            ImageView im = new ImageView(activity);
+            im.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            Thumbs.round(im, 8);
+            tb.addView(im, new FrameLayout.LayoutParams(Ui.dpi(activity, 30), Ui.dpi(activity, 30)));
+            Thumbs.bind(im, ph, p.imageUrl);
+            LinearLayout.LayoutParams tlp = Ui.lp(Ui.dpi(activity, 30), Ui.dpi(activity, 30));
+            tlp.rightMargin = Ui.dpi(activity, 8);
+            row.addView(tb, tlp);
+        }
         TextView code = Ui.mono(activity, p.pickupCode.isEmpty() ? "无码" : p.pickupCode, 16, p.pickupCode.isEmpty() ? Ui.ink3() : Ui.seal(), true);
         code.setMinWidth(Ui.dpi(activity, 86));
         row.addView(code);
@@ -512,14 +531,23 @@ public class HomePage {
         row.setBackground(Ui.rippleRound(Ui.surface(), Ui.dp(activity, 16)));
         row.setLayoutParams(Ui.matchWrap());
         Ui.margins(row, 0, 0, 0, Ui.dpi(activity, 8));
-        // 承运商首字标
-        TextView mark = Ui.text(activity, firstChar(p.carrierName), 16, 0xFFFFFFFF, true);
-        mark.setGravity(Gravity.CENTER);
+        // 商品缩略图（有图显示图，无图/加载失败显示承运商首字标）
         int color = 0xFF0E5E4A;
         Model.Carrier c = com.qingyi.express.core.Carriers.byCode(p.carrierCode);
         if (c != null) color = c.color;
+        FrameLayout thumbBox = new FrameLayout(activity);
+        TextView mark = Ui.text(activity, firstChar(p.carrierName), 16, 0xFFFFFFFF, true);
+        mark.setGravity(Gravity.CENTER);
         mark.setBackground(Ui.round(color, Ui.dp(activity, 12)));
-        row.addView(mark, Ui.lp(Ui.dpi(activity, 40), Ui.dpi(activity, 40)));
+        FrameLayout.LayoutParams mlp = new FrameLayout.LayoutParams(Ui.dpi(activity, 44), Ui.dpi(activity, 44));
+        thumbBox.addView(mark, mlp);
+        ImageView thumb = new ImageView(activity);
+        thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        Thumbs.round(thumb, 12);
+        FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(Ui.dpi(activity, 44), Ui.dpi(activity, 44));
+        thumbBox.addView(thumb, tlp);
+        Thumbs.bind(thumb, mark, p.imageUrl);
+        row.addView(thumbBox, Ui.lp(Ui.dpi(activity, 44), Ui.dpi(activity, 44)));
         LinearLayout mid = Ui.column(activity);
         mid.setPadding(Ui.dpi(activity, 12), 0, Ui.dpi(activity, 8), 0);
         LinearLayout l1 = Ui.row(activity);

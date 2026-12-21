@@ -263,6 +263,7 @@ public final class Store {
         if (channelId != null && !channelId.isEmpty()) existing.channel = channelId;
         if (!incoming.accountLabel.isEmpty()) existing.accountLabel = incoming.accountLabel;
         if (!incoming.title.isEmpty()) existing.title = incoming.title;
+        if (!incoming.imageUrl.isEmpty()) existing.imageUrl = incoming.imageUrl;
         if (!incoming.stationName.isEmpty()) existing.stationName = incoming.stationName;
         if (!incoming.stationPhone.isEmpty()) existing.stationPhone = incoming.stationPhone;
         if (!incoming.stationHours.isEmpty()) existing.stationHours = incoming.stationHours;
@@ -406,6 +407,26 @@ public final class Store {
         }
         p.updatedAt = nowIso();
         persistPackages();
+    }
+
+    /** 回填商品名与图片（商品溯源结果），只补空字段，不覆盖已有值 */
+    public synchronized void updateGoods(String id, String title, String imageUrl) {
+        ensureLoaded();
+        PackageItem p = byId(id);
+        if (p == null) return;
+        boolean changed = false;
+        if (title != null && !title.isEmpty() && p.title.isEmpty()) {
+            p.title = title;
+            changed = true;
+        }
+        if (imageUrl != null && !imageUrl.isEmpty() && p.imageUrl.isEmpty()) {
+            p.imageUrl = imageUrl;
+            changed = true;
+        }
+        if (changed) {
+            p.updatedAt = nowIso();
+            persistPackages();
+        }
     }
 
     /** 删除包裹：菜鸟来源的仅标记隐藏（避免下次同步又拉回来），其余直接移除 */

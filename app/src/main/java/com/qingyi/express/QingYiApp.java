@@ -388,6 +388,35 @@ public final class QingYiApp extends Application {
         });
     }
 
+    /** 小米快递：扫码授权成功后直接保存 serviceToken 并按手机号拉取列表 */
+    public void xiaomiFinishQr(final String serviceToken, final String cUserId, final String phones, final XiaomiLoginCallback cb) {
+        net.execute(new Runnable() {
+            @Override
+            public void run() {
+                Config cfg = store.getConfig();
+                cfg.xiaomiUserId = cUserId;
+                cfg.xiaomiPassToken = "";
+                cfg.xiaomiDeviceId = "";
+                cfg.xiaomiServiceToken = serviceToken;
+                cfg.xiaomiPhones = phones;
+                store.saveConfig(cfg);
+                List<String> list = new ArrayList<>();
+                for (String p : phones.split("[,，\\s]+")) {
+                    String d = p.replaceAll("\\D", "");
+                    if (d.length() == 11) list.add(d);
+                }
+                XiaomiExpressClient.ListResult lr = XiaomiExpressClient.fetchList(serviceToken, cUserId, list);
+                if (!lr.ok) {
+                    main.post(() -> cb.onDone(false, lr.error));
+                    return;
+                }
+                int n = applyXiaomi(lr);
+                notifyDataChanged();
+                main.post(() -> cb.onDone(true, "小米快递同步成功，" + n + " 条"));
+            }
+        });
+    }
+
     private int applyXiaomi(XiaomiExpressClient.ListResult lr) {
         int n = 0;
         for (XiaomiExpressClient.MiItem m : lr.items) {
@@ -397,24 +426,41 @@ public final class QingYiApp extends Application {
             p.carrierName = m.cpName.isEmpty() ? "未知承运商" : m.cpName;
             p.carrierCode = com.qingyi.express.core.Carriers.codeByName(m.cpName);
             if (!p.carrierCode.isEmpty()) p.carrierName = com.qingyi.express.core.Carriers.nameOf(p.carrierCode);
-            boolean hasCode = !m.pickupCode.isEmpty();
-            Status st = hasCode ? Status.PICKUP : com.qingyi.express.core.StatusMapper.inferStatusFromText(m.stateDesc);
-            if (st == null) st = Status.IN_TRANSIT;
-            if (m.state == 3) st = Status.DELIVERED;
+            // 轨迹：details[] 为 {time, desc}；stateNum 语义：107 完成 / 105 派送 / 106 待取 / 103 待发货 / 104 运输
+            List<com.qingyi.express.core.Model.TrackEvent> events = new ArrayList<>();
+            for (String[] d : m.details) {
+                if (d.length >= 2 && !d[1].isEmpty()) events.add(new com.qingyi.express.core.Model.TrackEvent(d[0], d[1], null));
+            }
+            p.events = com.qingyi.express.core.StatusMapper.normalizeEvents(events);
+            String pickup = m.pickupCode;
+            if (pickup.isEmpty()) {
+                // 从最新轨迹文本里提取取件码
+                String text = m.details.isEmpty() ? m.stateDesc : m.details.get(0)[1];
+                pickup = extractPickupCode(text);
+            }
+            boolean hasCode = !pickup.isEmpty();
+            com.qingyi.express.core.Model.Status st;
+            if (m.stateNum == 107) st = com.qingyi.express.core.Model.Status.DELIVERED;
+            else if (hasCode || m.stateNum == 106) st = com.qingyi.express.core.Model.Status.PICKUP;
+            else if (m.stateNum == 105) st = com.qingyi.express.core.Model.Status.OUT_FOR_DELIVERY;
+            else if (m.stateNum == 103) st = com.qingyi.express.core.Model.Status.PICKED_UP;
+            else {
+                st = com.qingyi.express.core.StatusMapper.inferStatusFromText(m.stateDesc);
+                if (st == null) st = com.qingyi.express.core.Model.Status.IN_TRANSIT;
+                if (st == com.qingyi.express.core.Model.Status.DELIVERED && m.stateNum != 107) st = com.qingyi.express.core.Model.Status.IN_TRANSIT;
+            }
             p.status = st;
             p.source = "xiaomi";
             p.sourceLabel = "小米快递";
             p.fromCainiao = true;
             p.channel = "xiaomi";
             p.accountLabel = "小米";
-            p.pickupCode = m.pickupCode;
+            p.pickupCode = pickup;
             p.pickupCodeState = hasCode ? "ok" : "";
             p.stationName = m.stationName;
             p.title = m.productName.isEmpty() ? m.cpName : m.productName;
+            p.imageUrl = m.iconUrl;
             p.stationInAt = com.qingyi.express.core.StatusMapper.parseTime(m.logisticsUpdateTime);
-            List<com.qingyi.express.core.Model.TrackEvent> events = new ArrayList<>();
-            if (!m.stateDesc.isEmpty()) events.add(new com.qingyi.express.core.Model.TrackEvent(m.logisticsUpdateTime, m.stateDesc, null));
-            p.events = com.qingyi.express.core.StatusMapper.normalizeEvents(events);
             p.fetchedAt = Store.nowIso();
             p.updatedAt = p.fetchedAt;
             store.upsertFromChannel(p, "xiaomi", "小米快递");
@@ -423,17 +469,24 @@ public final class QingYiApp extends Application {
         return n;
     }
 
+    private static String extractPickupCode(String text) {
+        if (text == null || text.isEmpty()) return "";
+        java.util.regex.Matcher mm = java.util.regex.Pattern.compile("(?:取件码|取货码|提货码|自提码)[：:\\s]*([A-Za-z0-9][A-Za-z0-9-]{1,12})").matcher(text);
+        if (mm.find()) return mm.group(1).toUpperCase();
+        return "";
+    }
+
     /** 同步小米快递（已有登录态时；serviceToken 过期会用 passToken 自动重换） */
     public int syncXiaomiNow() {
         Config cfg = store.getConfig();
-        if (cfg.xiaomiUserId.isEmpty() || cfg.xiaomiPassToken.isEmpty()) return -1;
+        if (cfg.xiaomiUserId.isEmpty() || cfg.xiaomiServiceToken.isEmpty()) return -1;
         List<String> list = new ArrayList<>();
         for (String p : cfg.xiaomiPhones.split("[,，\s]+")) {
             String d = p.replaceAll("\\D", "");
             if (d.length() == 11) list.add(d);
         }
         XiaomiExpressClient.ListResult lr = XiaomiExpressClient.fetchList(cfg.xiaomiServiceToken, cfg.xiaomiUserId, list);
-        if (lr.tokenExpired || !lr.ok) {
+        if ((lr.tokenExpired || !lr.ok) && cfg.xiaomiPassToken != null && !cfg.xiaomiPassToken.isEmpty()) {
             XiaomiExpressClient.TokenResult tr = XiaomiExpressClient.mintToken(cfg.xiaomiUserId, cfg.xiaomiPassToken, cfg.xiaomiDeviceId);
             if (tr.ok) {
                 cfg.xiaomiServiceToken = tr.serviceToken;

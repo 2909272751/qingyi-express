@@ -12,6 +12,8 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -116,10 +118,18 @@ public class DetailPage {
         // ---- 头部 ----
         LinearLayout head = Ui.row(activity);
         head.setPadding(Ui.dpi(activity, 4), Ui.dpi(activity, 6), Ui.dpi(activity, 4), Ui.dpi(activity, 10));
+        int markColor = carrier != null ? carrier.color : 0xFF0E5E4A;
+        FrameLayout thumbBox = new FrameLayout(activity);
         TextView mark = Ui.text(activity, firstChar(p.carrierName), 19, 0xFFFFFFFF, true);
         mark.setGravity(Gravity.CENTER);
-        mark.setBackground(Ui.round(carrier != null ? carrier.color : 0xFF0E5E4A, Ui.dp(activity, 14)));
-        head.addView(mark, Ui.lp(Ui.dpi(activity, 46), Ui.dpi(activity, 46)));
+        mark.setBackground(Ui.round(markColor, Ui.dp(activity, 14)));
+        thumbBox.addView(mark, new FrameLayout.LayoutParams(Ui.dpi(activity, 54), Ui.dpi(activity, 54)));
+        ImageView thumb = new ImageView(activity);
+        thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        Thumbs.round(thumb, 14);
+        thumbBox.addView(thumb, new FrameLayout.LayoutParams(Ui.dpi(activity, 54), Ui.dpi(activity, 54)));
+        Thumbs.bind(thumb, mark, p.imageUrl);
+        head.addView(thumbBox, Ui.lp(Ui.dpi(activity, 54), Ui.dpi(activity, 54)));
         LinearLayout hc = Ui.column(activity);
         hc.setPadding(Ui.dpi(activity, 12), 0, 0, 0);
         LinearLayout hr = Ui.row(activity);
@@ -182,6 +192,37 @@ public class DetailPage {
             card.addView(err);
         }
         content.addView(card);
+
+        // ---- 商品信息 ----
+        if (!p.title.isEmpty() || !p.imageUrl.isEmpty()) {
+            LinearLayout goods = Ui.row(activity);
+            goods.setBackground(Ui.round(Ui.surface(), Ui.dp(activity, 18)));
+            goods.setPadding(Ui.dpi(activity, 14), Ui.dpi(activity, 12), Ui.dpi(activity, 14), Ui.dpi(activity, 12));
+            Ui.margins(goods, 0, Ui.dpi(activity, 10), 0, 0);
+            if (!p.imageUrl.isEmpty()) {
+                FrameLayout gb = new FrameLayout(activity);
+                TextView gph = Ui.text(activity, "📦", 20, Ui.ink3(), false);
+                gph.setGravity(Gravity.CENTER);
+                gph.setBackground(Ui.round(Ui.surface2(), Ui.dp(activity, 12)));
+                gb.addView(gph, new FrameLayout.LayoutParams(Ui.dpi(activity, 64), Ui.dpi(activity, 64)));
+                ImageView gim = new ImageView(activity);
+                gim.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                Thumbs.round(gim, 12);
+                gb.addView(gim, new FrameLayout.LayoutParams(Ui.dpi(activity, 64), Ui.dpi(activity, 64)));
+                Thumbs.bind(gim, gph, p.imageUrl);
+                LinearLayout.LayoutParams glp = Ui.lp(Ui.dpi(activity, 64), Ui.dpi(activity, 64));
+                glp.rightMargin = Ui.dpi(activity, 12);
+                goods.addView(gb, glp);
+            }
+            LinearLayout gcol = Ui.column(activity);
+            gcol.addView(Ui.text(activity, "商品", 11.5f, Ui.ink3(), false));
+            TextView gt = Ui.text(activity, p.title.isEmpty() ? "未识别到商品名" : p.title, 13.5f, Ui.ink(), true);
+            gt.setLineSpacing(0, 1.2f);
+            gt.setPadding(0, Ui.dpi(activity, 3), 0, 0);
+            gcol.addView(gt);
+            goods.addView(gcol, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            content.addView(goods);
+        }
 
         // ---- 待取件：取件码 / 驿站 ----
         if (p.isPickup() || !p.pickupCode.isEmpty() || !p.stationName.isEmpty()) {

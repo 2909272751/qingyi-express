@@ -35,12 +35,17 @@ public final class XiaomiExpressClient {
         public String cpCode = "";
         public String cpName = "";
         public int state = 0;
+        public int stateNum = 0;
         public String stateDesc = "";
         public String stationName = "";
         public String address = "";
         public String pickupCode = "";
         public String productName = "";
         public String logisticsUpdateTime = "";
+        public String iconUrl = "";
+        public String phone = "";
+        public String provider = "";
+        public List<String[]> details = new ArrayList<>(); // [time, desc]
     }
 
     public static final class ListResult {
@@ -181,12 +186,11 @@ public final class XiaomiExpressClient {
         byte[] encPathBytes = Crypto.aesEcb(path.getBytes(java.nio.charset.StandardCharsets.UTF_8), AES_KEY, false);
         if (encPathBytes == null) throw new IOException("AES 加密失败");
         String encPath = Base64Codec.encode(encPathBytes);
-        String sign = Crypto.sha1Hex("yellowpage_encparam" + encPath + SIGN_SALT);
+        String sign = Crypto.sha1Hex("yellowpage_encparam" + encPath + SIGN_SALT).toUpperCase(java.util.Locale.US);
         String url = HOST + path + "?version=" + PA_VERSION + "&appkey=yellowpage&yellowpage_encparam=" + enc(encPath) + "&sign=" + sign + "&_encparam=" + enc(encPath);
         Map<String, String> h = new LinkedHashMap<>();
         h.put("Cookie", "serviceToken=" + serviceToken + "; cUserId=" + userId);
-        h.put("Content-Type", "application/json");
-        Http.Response resp = Http.postForm(url, h, body, 15000);
+        Http.Response resp = Http.postJson(url, h, body, 15000);
         Map<String, Object> root = Json.parseObject(resp.body);
         Object data = root.get("data");
         if (data instanceof String && !((String) data).isEmpty() && !"null".equals(data)) {
@@ -243,13 +247,26 @@ public final class XiaomiExpressClient {
                 m.mailNo = first(it, "mailNo", "mail_no");
                 m.cpCode = first(it, "cpCode", "cp_code");
                 m.cpName = first(it, "cpName", "cp_name");
-                m.state = it.get("state") instanceof Number ? ((Number) it.get("state")).intValue() : 0;
-                m.stateDesc = first(it, "stateDesc", "state_desc");
+                // 小米 getList：state 是中文状态描述，stateNum 是状态码
+                m.stateDesc = first(it, "state", "stateDesc", "state_desc");
+                Object sn = it.get("stateNum");
+                m.stateNum = sn instanceof Number ? ((Number) sn).intValue() : 0;
+                m.state = m.stateNum;
                 m.stationName = first(it, "stationName", "station_name");
                 m.address = first(it, "address");
                 m.pickupCode = first(it, "pickupCode", "pickup_code");
                 m.productName = first(it, "productName", "product_name");
                 m.logisticsUpdateTime = first(it, "logisticsUpdateTime", "logistics_update_time");
+                m.iconUrl = first(it, "iconUrl", "icon_url");
+                if (m.iconUrl.startsWith("//")) m.iconUrl = "https:" + m.iconUrl;
+                m.phone = first(it, "phone");
+                m.provider = first(it, "provider");
+                for (Object d : Json.list(it, "details")) {
+                    Map<String, Object> dm = Json.obj(d);
+                    String desc = Json.str(dm, "desc");
+                    String time = Json.str(dm, "time");
+                    if (!desc.isEmpty() || !time.isEmpty()) m.details.add(new String[]{time, desc});
+                }
                 out.items.add(m);
             }
             out.ok = true;
@@ -258,6 +275,180 @@ public final class XiaomiExpressClient {
             out.error = "网络异常，无法连接小米快递";
             return out;
         }
+    }
+
+    // ---------- 小米账号扫码授权（手机「小米账号/米家」App 扫码确认，不输密码、不影响手机登录） ----------
+
+    public static final class QrChallenge {
+        public boolean ok;
+        public String error = "";
+        public String imageUrl = "";   // 二维码 PNG 地址
+        public String pollUrl = "";    // 长轮询地址 lp
+        public String loginUrl = "";   // 手机扫码后的确认地址
+        public byte[] qrPng;           // 二维码图片数据
+        public Mtop.CookieJar jar = new Mtop.CookieJar();
+    }
+
+    public static final class QrPoll {
+        public String state = "NEW"; // NEW / SCANNED / CONFIRMED / EXPIRED / CANCELED / ERROR
+        public String message = "";
+        public String serviceToken = "";
+        public String cUserId = "";
+    }
+
+    private static String stripPrefix(String body) {
+        if (body == null) return "";
+        String t = body.trim();
+        if (t.startsWith("&&&START&&&")) t = t.substring("&&&START&&&".length());
+        return t;
+    }
+
+    /** 第 1 步：生成小米登录二维码（account.xiaomi.com/pass/serviceLogin → longPolling/loginUrl） */
+    public static QrChallenge createQrChallenge() {
+        QrChallenge out = new QrChallenge();
+        try {
+            Map<String, String> h = new LinkedHashMap<>();
+            h.put("Accept", "application/json,text/plain,*/*");
+            Http.Response r1 = Http.get("https://account.xiaomi.com/pass/serviceLogin?sid=assistant&_json=true&_locale=zh_CN", h, 15000);
+            out.jar.updateFromSetCookies(r1.setCookies);
+            Map<String, Object> d1 = Json.parseObject(stripPrefix(r1.body));
+            String location = Json.str(d1, "location");
+            if (location.isEmpty()) {
+                out.error = "小米登录服务返回异常";
+                return out;
+            }
+            Map<String, String> qp = parseQuery(location);
+            qp.put("_hasLogo", "false");
+            qp.put("_qrsize", "240");
+            qp.put("_dc", String.valueOf(System.currentTimeMillis()));
+            StringBuilder qs = new StringBuilder();
+            for (Map.Entry<String, String> e : qp.entrySet()) {
+                if (qs.length() > 0) qs.append('&');
+                qs.append(enc(e.getKey())).append('=').append(enc(e.getValue()));
+            }
+            Map<String, String> h2 = new LinkedHashMap<>();
+            h2.put("Accept", "application/json,text/plain,*/*");
+            h2.put("Cookie", out.jar.toHeader());
+            Http.Response r2 = Http.get("https://account.xiaomi.com/longPolling/loginUrl?" + qs, h2, 15000);
+            out.jar.updateFromSetCookies(r2.setCookies);
+            Map<String, Object> d2 = Json.parseObject(stripPrefix(r2.body));
+            if (!"0".equals(Json.str(d2, "code"))) {
+                out.error = "无法生成小米登录二维码：" + Json.str(d2, "desc");
+                return out;
+            }
+            out.loginUrl = Json.str(d2, "loginUrl");
+            out.pollUrl = Json.str(d2, "lp");
+            out.imageUrl = Json.str(d2, "qr");
+            if (out.imageUrl.isEmpty() || out.pollUrl.isEmpty()) {
+                out.error = "小米扫码缺少授权参数";
+                return out;
+            }
+            Map<String, String> h3 = new LinkedHashMap<>();
+            h3.put("Accept", "image/png");
+            Http.Response img = Http.get(out.imageUrl, h3, 15000);
+            if (img.code != 200 || img.raw == null || img.raw.length < 100) {
+                out.error = "小米没有返回可用的二维码";
+                return out;
+            }
+            out.qrPng = img.raw;
+            out.ok = true;
+            return out;
+        } catch (IOException e) {
+            out.error = "网络异常，无法连接小米登录服务";
+            return out;
+        }
+    }
+
+    /** 第 2 步：轮询扫码状态（lp 为长轮询地址，可 1.5 秒查一次） */
+    public static QrPoll pollQr(QrChallenge ch) {
+        QrPoll out = new QrPoll();
+        if (ch == null || !ch.ok) {
+            out.state = "ERROR";
+            out.message = "二维码未生成";
+            return out;
+        }
+        try {
+            Map<String, String> h = new LinkedHashMap<>();
+            h.put("Accept", "application/json,text/plain,*/*");
+            h.put("Cookie", ch.jar.toHeader());
+            Http.Response r = Http.get(ch.pollUrl, h, 20000);
+            ch.jar.updateFromSetCookies(r.setCookies);
+            Map<String, Object> d = Json.parseObject(stripPrefix(r.body));
+            String code = Json.str(d, "code");
+            if (code.isEmpty() || "0".equals(code)) {
+                // 长轮询超时/无结果：仍等待
+                out.state = "NEW";
+                return out;
+            }
+            String desc = Json.str(d, "desc");
+            if (desc.isEmpty()) desc = Json.str(d, "description");
+            if (code.equals("70016") || desc.toLowerCase().contains("pending") || code.equals("1")) {
+                out.state = "NEW";
+                return out;
+            }
+            String reason = desc.toLowerCase();
+            if (reason.contains("expired") || reason.contains("过期") || reason.contains("失效")) {
+                out.state = "EXPIRED";
+                out.message = "二维码已过期";
+                return out;
+            }
+            if (reason.contains("cancel") || reason.contains("取消")) {
+                out.state = "CANCELED";
+                out.message = "已在手机上取消";
+                return out;
+            }
+            // 其它非 0 码：检查是否已有 location（确认登录）
+            String callback = Json.str(d, "location");
+            if (callback.isEmpty() || !callback.startsWith("https://api.assistant.miui.com/sts")) {
+                out.state = "NEW";
+                return out;
+            }
+            String nonce = Json.str(d, "nonce");
+            String ssecurity = Json.str(d, "ssecurity");
+            if (!nonce.isEmpty() && !ssecurity.isEmpty()) {
+                String sig = Crypto.sha1Base64("nonce=" + nonce + "&" + ssecurity);
+                callback += (callback.contains("?") ? "&" : "?") + "clientSign=" + enc(sig) + "&_userIdNeedEncrypt=true";
+            }
+            Map<String, String> h2 = new LinkedHashMap<>();
+            h2.put("Accept", "application/json,text/plain,*/*");
+            Http.Response cb = Http.get(callback, h2, 15000);
+            Mtop.CookieJar cj = new Mtop.CookieJar();
+            cj.updateFromSetCookies(cb.setCookies);
+            String token = cj.get("assistant_serviceToken");
+            if (token == null || token.isEmpty()) token = cj.get("serviceToken");
+            String user = Json.str(d, "cUserId");
+            if (user.isEmpty()) user = cj.get("cUserId");
+            if (token == null || token.isEmpty() || user == null || user.isEmpty()) {
+                out.state = "ERROR";
+                out.message = "小米未签发快递服务会话";
+                return out;
+            }
+            out.state = "CONFIRMED";
+            out.serviceToken = token;
+            out.cUserId = user;
+            return out;
+        } catch (IOException e) {
+            out.state = "NEW";
+            return out;
+        }
+    }
+
+    private static Map<String, String> parseQuery(String url) {
+        Map<String, String> m = new LinkedHashMap<>();
+        int q = url.indexOf('?');
+        if (q < 0) return m;
+        String s = url.substring(q + 1);
+        int hash = s.indexOf('#');
+        if (hash >= 0) s = s.substring(0, hash);
+        for (String kv : s.split("&")) {
+            int i = kv.indexOf('=');
+            if (i <= 0) continue;
+            try {
+                m.put(java.net.URLDecoder.decode(kv.substring(0, i), "UTF-8"), java.net.URLDecoder.decode(kv.substring(i + 1), "UTF-8"));
+            } catch (Exception ignored) {
+            }
+        }
+        return m;
     }
 
     private static String first(Map<String, Object> m, String... keys) {
