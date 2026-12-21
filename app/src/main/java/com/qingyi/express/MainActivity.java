@@ -248,11 +248,6 @@ public class MainActivity extends Activity implements HomePage.Host, DetailPage.
         show("login");
     }
 
-    @Override
-    public void pasteText() {
-        show("home");
-        homePage.pasteAndIdentify();
-    }
 
     @Override
     public void toggleTheme() {

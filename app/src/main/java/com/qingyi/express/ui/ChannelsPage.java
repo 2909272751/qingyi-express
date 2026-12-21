@@ -50,7 +50,6 @@ public class ChannelsPage {
     public interface Host {
         void closeChannels();
         void openTaobaoLogin();
-        void pasteText();
     }
 
     private final Activity activity;
@@ -229,58 +228,14 @@ public class ChannelsPage {
         c5.addView(pddBtns);
         content.addView(c5);
 
-        // 5b) 抖音：无公开网页订单接口，采用通知自动入库 + 一键跳转抖音订单页 + 粘贴识别
-        LinearLayout cDy = card();
-        cDy.addView(channelHeader("抖音", "抖音 App 物流通知自动入库；也可一键跳转抖音订单页复制物流文本识别", R.drawable.ic_bell, cfg.captureNotifications ? "通知监听已开启" : "通知监听未开启", cfg.captureNotifications));
-        LinearLayout dyBtns = Ui.row(activity);
-        dyBtns.addView(button("打开抖音订单页", Ui.jade(), new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                openDouyinOrders();
-            }
-        }), Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        dyBtns.addView(button("粘贴抖音物流文本", Ui.jadeSoft(), Ui.jade(), new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                host.pasteText();
-            }
-        }), Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        cDy.addView(dyBtns);
-        TextView dyTip = Ui.text(activity, "抖音没有公开的网页版订单接口：开启「通知使用权」后，抖音/抖音极速版发来的发货、派送、取件码通知会自动入库；也可在抖音订单页长按复制物流信息，再点「粘贴抖音物流文本」。", 11.5f, Ui.ink3(), false);
-        dyTip.setPadding(Ui.dpi(activity, 2), Ui.dpi(activity, 8), 0, 0);
-        dyTip.setLineSpacing(0, 1.25f);
-        cDy.addView(dyTip);
-        content.addView(cDy);
-
         // 6) 说明：其它渠道
         LinearLayout c6 = card();
-        c6.addView(channelHeader("其它渠道", "短信 / 通知监听自动识别，无需授权", R.drawable.ic_bell, cfg.captureSms ? "已开启" : "已关闭", cfg.captureSms));
-        TextView t6 = Ui.text(activity, "顺丰、中通、圆通、申通、韵达、极兔、EMS 等快递短信与购物 App 物流通知会自动入库；手动输入单号仍作为兜底保留。", 12f, Ui.ink2(), false);
+        c6.addView(channelHeader("其它渠道（含抖音等）", "短信 / 通知监听自动识别，无需授权", R.drawable.ic_bell, cfg.captureSms ? "已开启" : "已关闭", cfg.captureSms));
+        TextView t6 = Ui.text(activity, "顺丰、中通、圆通、申通、韵达、极兔、EMS 等快递短信与购物 App（含抖音、抖音极速版等）的物流通知会自动入库；手动输入单号仍作为兜底保留。", 12f, Ui.ink2(), false);
         t6.setPadding(0, Ui.dpi(activity, 4), 0, Ui.dpi(activity, 4));
         t6.setLineSpacing(0, 1.25f);
         c6.addView(t6);
         content.addView(c6);
-    }
-
-    private void openDouyinOrders() {
-        // 优先用抖音 App 的订单页 deep link；失败则打开网页版/提示
-        String[] urls = {"snssdk1128://ecom_order_list", "snssdk2329://ecom_order_list"};
-        for (String u : urls) {
-            try {
-                Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(u));
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                activity.startActivity(i);
-                return;
-            } catch (Throwable ignored) {
-            }
-        }
-        try {
-            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("https://haohuo.jinritemai.com/views/order/list"));
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            activity.startActivity(i);
-        } catch (Throwable ignored) {
-            Toast.makeText(activity, "没有找到抖音 App 或浏览器", Toast.LENGTH_SHORT).show();
-        }
     }
 
     private View hint(String text) {
