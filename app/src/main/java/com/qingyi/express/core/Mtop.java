@@ -45,7 +45,7 @@ public final class Mtop {
             load(raw);
         }
 
-        public void load(String raw) {
+        public synchronized void load(String raw) {
             if (raw == null) return;
             for (String kv : raw.split(";")) {
                 String s = kv.trim();
@@ -54,20 +54,20 @@ public final class Mtop {
             }
         }
 
-        public void put(String k, String v) {
+        public synchronized void put(String k, String v) {
             if (k != null && v != null) data.put(k, v);
         }
 
-        public String get(String k) {
+        public synchronized String get(String k) {
             return data.get(k);
         }
 
-        public boolean has(String k) {
+        public synchronized boolean has(String k) {
             String v = data.get(k);
             return v != null && !v.isEmpty();
         }
 
-        public void updateFromSetCookies(java.util.List<String> setCookies) {
+        public synchronized void updateFromSetCookies(java.util.List<String> setCookies) {
             if (setCookies == null) return;
             for (String sc : setCookies) {
                 if (sc == null) continue;
@@ -78,7 +78,7 @@ public final class Mtop {
             }
         }
 
-        public String toHeader() {
+        public synchronized String toHeader() {
             StringBuilder sb = new StringBuilder();
             for (Map.Entry<String, String> e : data.entrySet()) {
                 if (sb.length() > 0) sb.append("; ");

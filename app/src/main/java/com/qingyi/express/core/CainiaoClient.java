@@ -43,6 +43,8 @@ public final class CainiaoClient {
         public int total;
         public List<PackageItem> packages = new ArrayList<>();
         public Map<String, StationInfo> stations = new LinkedHashMap<>();
+        public List<String> seenInList = new ArrayList<>();      // 本次列表接口里出现的全部单号（含已签收）
+        public List<String> stationPending = new ArrayList<>();   // 本次驿站列表里仍待取的包裹单号
         public String accountLabel = "";
     }
 
@@ -56,44 +58,67 @@ public final class CainiaoClient {
             out.error = "登录态不完整（缺少 unb / cookie2），请重新扫码登录";
             return out;
         }
-        // 1) 包裹列表（分页）
-        List<Map<String, Object>> rawPackages = new ArrayList<>();
-        int page = 1;
-        int totalPage = 1;
-        String lastRet = "";
-        while (page <= Math.min(totalPage, 10)) {
-            Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("appName", "MYEXPRESS");
-            payload.put("needTemporality", "false");
-            payload.put("currentPage", String.valueOf(page));
-            payload.put("pageSize", "20");
-            Mtop.Result r = Mtop.call(jar, API_LIST, payload, Mtop.HOST_ACS, "2.6.1", Mtop.REFERER_GUOGUO);
-            lastRet = r.ret;
-            if (!r.success) {
-                out.expired = r.sessionExpired();
-                out.error = r.sessionExpired() ? "登录已过期，请重新扫码登录淘宝/菜鸟账号" : ("菜鸟接口返回：" + r.ret);
-                return out;
+        // 1) 包裹列表（分页）+ 2) 驿站/取件码（PDS）：两个接口互不依赖，并发拉取缩短同步耗时
+        final List<Map<String, Object>> rawPackages = new ArrayList<>();
+        final String[] listError = {""};
+        final boolean[] listExpired = {false};
+        final Map<String, StationInfo> stationsBox = new LinkedHashMap<>();
+        Thread pdsThread = null;
+        if (withCodes) {
+            // PDS 用独立的 Cookie 副本，避免与列表线程并发更新 _m_h5_tk 互相干扰
+            final Mtop.CookieJar pdsJar = new Mtop.CookieJar(jar.toHeader());
+            pdsThread = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        stationsBox.putAll(fetchStations(pdsJar));
+                    } catch (Exception ignored) {
+                    }
+                }
+            }, "cainiao-pds");
+            pdsThread.start();
+        }
+        try {
+            int page = 1;
+            int totalPage = 1;
+            while (page <= Math.min(totalPage, 10)) {
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("appName", "MYEXPRESS");
+                payload.put("needTemporality", "false");
+                payload.put("currentPage", String.valueOf(page));
+                payload.put("pageSize", "20");
+                Mtop.Result r = Mtop.call(jar, API_LIST, payload, Mtop.HOST_ACS, "2.6.1", Mtop.REFERER_GUOGUO);
+                if (!r.success) {
+                    listExpired[0] = r.sessionExpired();
+                    listError[0] = r.sessionExpired() ? "登录已过期，请重新扫码登录淘宝/菜鸟账号" : ("菜鸟接口返回：" + r.ret);
+                    break;
+                }
+                Map<String, Object> data = Json.map(r.json, "data");
+                for (Object o : Json.list(data, "packages")) rawPackages.add(Json.obj(o));
+                try {
+                    totalPage = Integer.parseInt(Json.str(data, "totalPage"));
+                } catch (Exception e) {
+                    totalPage = 1;
+                }
+                if (totalPage <= 0) totalPage = 1;
+                page++;
+                if (page <= Math.min(totalPage, 10)) sleep(150);
             }
-            Map<String, Object> data = Json.map(r.json, "data");
-            for (Object o : Json.list(data, "packages")) rawPackages.add(Json.obj(o));
-            try {
-                totalPage = Integer.parseInt(Json.str(data, "totalPage"));
-            } catch (Exception e) {
-                totalPage = 1;
+        } finally {
+            if (pdsThread != null) {
+                try {
+                    pdsThread.join(15000);
+                } catch (InterruptedException ignored) {
+                }
             }
-            if (totalPage <= 0) totalPage = 1;
-            page++;
-            if (page <= Math.min(totalPage, 10)) sleep(350);
+        }
+        if (!listError[0].isEmpty()) {
+            out.expired = listExpired[0];
+            out.error = listError[0];
+            return out;
         }
         out.total = rawPackages.size();
-
-        // 2) 驿站/取件码（PDS 接口，失败不影响主列表）
-        if (withCodes) {
-            try {
-                out.stations = fetchStations(jar);
-            } catch (Exception ignored) {
-            }
-        }
+        out.stations = stationsBox;
 
         // 3) 整形
         java.util.Set<String> seen = new java.util.LinkedHashSet<>();
@@ -102,6 +127,7 @@ public final class CainiaoClient {
             if (item != null) {
                 out.packages.add(item);
                 seen.add(item.trackingNumber);
+                out.seenInList.add(item.trackingNumber);
             }
         }
         // 4) 驿站直投的非淘包裹：PDS 里有、淘宝列表里没有的待取件，按运单号补入（否则会漏件）
@@ -110,13 +136,15 @@ public final class CainiaoClient {
             StationInfo st = e.getValue();
             if (seen.contains(mailNo)) continue;
             if (st.status == null || st.status.isEmpty()) continue;
+            Status stStatus = StatusMapper.mapCainiaoStatus(st.status);
+            if (stStatus == Status.DELIVERED || stStatus == Status.RETURNED) continue; // 已取走/退回的不再补入
             PackageItem it = new PackageItem();
             it.trackingNumber = mailNo;
             String company = st.company == null ? "" : st.company;
             it.carrierName = company.isEmpty() ? "未知承运商" : company;
             it.carrierCode = Carriers.codeByName(company);
             if (!it.carrierCode.isEmpty()) it.carrierName = Carriers.nameOf(it.carrierCode);
-            it.status = StatusMapper.mapCainiaoStatus(st.status);
+            it.status = stStatus;
             it.source = "cainiao";
             it.sourceLabel = "菜鸟账号";
             it.fromCainiao = true;
@@ -127,6 +155,11 @@ public final class CainiaoClient {
             it.pickupCode = st.code;
             it.pickupCodeState = st.codeState;
             it.stationInAt = StatusMapper.parseTime(st.time);
+            if (it.status == Status.DELIVERED || it.status == Status.RETURNED) {
+                it.pickupCode = "";
+                it.pickupCodeState = "";
+                it.stationInAt = 0;
+            }
             if (st.title != null && !st.title.isEmpty()) it.title = st.title;
             if (st.imageUrl != null && !st.imageUrl.isEmpty()) it.imageUrl = st.imageUrl;
             String detail = st.detail == null || st.detail.isEmpty() ? StatusMapper.cainiaoStatusText(st.status) : st.detail;
@@ -136,6 +169,13 @@ public final class CainiaoClient {
             it.fetchedAt = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.CHINA).format(new java.util.Date());
             it.updatedAt = it.fetchedAt;
             out.packages.add(it);
+        }
+        for (Map.Entry<String, StationInfo> e : out.stations.entrySet()) {
+            StationInfo st = e.getValue();
+            if (st.status != null && !st.status.isEmpty()) {
+                Status s = StatusMapper.mapCainiaoStatus(st.status);
+                if (s == Status.PICKUP || s == Status.OUT_FOR_DELIVERY) out.stationPending.add(e.getKey());
+            }
         }
         out.ok = true;
         return out;
@@ -155,6 +195,14 @@ public final class CainiaoClient {
         }
         String rawStatus = Json.str(p, "logisticsStatus");
         it.status = StatusMapper.mapCainiaoStatus(rawStatus);
+        String statusDesc0 = Json.str(p, "logisticsStatusDesc");
+        if (statusDesc0.isEmpty()) statusDesc0 = Json.str(p, "statusDesc");
+        if (it.status == Status.UNKNOWN && !rawStatus.isEmpty()) {
+            // 未知状态码：按描述文本推断（如 "已签收" / "已取件"）
+            Status inferred = StatusMapper.inferStatusFromText(statusDesc0);
+            if (inferred == null) inferred = StatusMapper.inferStatusFromText(Json.str(p, "lastLogisticDetail"));
+            if (inferred != null) it.status = inferred;
+        }
         it.source = "cainiao";
         it.sourceLabel = "菜鸟账号";
         it.fromCainiao = true;
@@ -194,6 +242,17 @@ public final class CainiaoClient {
         // 最新描述兜底
         if (detail.isEmpty()) detail = desc;
         if (detail.isEmpty()) detail = StatusMapper.cainiaoStatusText(rawStatus);
+        // 文本兜底：状态码未知或非终态但描述/最新轨迹明确写"已签收/已取件/已取走"，判为已签收
+        if (it.status != Status.DELIVERED && it.status != Status.RETURNED) {
+            Status byText = StatusMapper.inferStatusFromText(detail);
+            if (byText == Status.DELIVERED) it.status = Status.DELIVERED;
+        }
+        if (it.status == Status.DELIVERED || it.status == Status.RETURNED) {
+            // 已签收/退回：清掉取件码与驿站待取状态（避免已取走的件继续挂在"待取件"）
+            it.pickupCode = "";
+            it.pickupCodeState = "";
+            it.stationInAt = 0;
+        }
 
         // 事件：列表接口只给最后一条描述；把关键时间节点也补成事件
         List<TrackEvent> events = new ArrayList<>();
@@ -266,7 +325,7 @@ public final class CainiaoClient {
             }
             if ((total > 0 && page >= total) || pkgs.size() < pageSize) break;
             page++;
-            sleep(350);
+            sleep(150);
         }
         return out;
     }

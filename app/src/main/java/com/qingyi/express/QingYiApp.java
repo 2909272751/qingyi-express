@@ -70,7 +70,7 @@ public final class QingYiApp extends Application {
         instance = this;
         main = new Handler(Looper.getMainLooper());
         io = Executors.newSingleThreadExecutor();
-        net = Executors.newFixedThreadPool(2);
+        net = Executors.newFixedThreadPool(6);
         store = new Store(new File(getFilesDir(), "qingyi"));
         store.load();
         store.setAlertSink(new Store.AlertSink() {
@@ -223,6 +223,23 @@ public final class QingYiApp extends Application {
      * 菜鸟商品溯源回填：列表接口里 packageItem 偶尔没有 itemPic/标题时，
      * 用 queryalltrace 按运单号补查商品名与图片（只补空字段，每轮最多 10 件，避免风控）。
      */
+    /** 异步补商品图（不阻塞同步完成，补完再刷新界面） */
+    private void enrichCainiaoGoodsAsync(final String cookie, final List<PackageItem> packages) {
+        if (cookie == null || cookie.isEmpty() || packages == null || packages.isEmpty()) return;
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    int n = enrichCainiaoGoods(cookie, packages);
+                    if (n > 0) notifyDataChanged();
+                } catch (Throwable ignored) {
+                }
+            }
+        }, "cainiao-goods");
+        t.setDaemon(true);
+        t.start();
+    }
+
     private int enrichCainiaoGoods(String cookie, List<PackageItem> packages) {
         if (cookie == null || cookie.isEmpty() || packages == null) return 0;
         int done = 0;
@@ -246,6 +263,27 @@ public final class QingYiApp extends Application {
         return done;
     }
 
+    /**
+     * 菜鸟同步后处理"已取走但接口没给终态"的包裹：
+     * 之前在驿站待取（PICKUP）且来自菜鸟的包裹，如果这次列表里没出现、驿站待取列表里也没有，
+     * 说明已被取走 → 置为已签收并清掉取件码（列表里出现但状态为 SIGNED 的由 CainiaoClient 直接判为已签收）。
+     */
+    private void markCainiaoPickedUp(CainiaoClient.SyncResult res) {
+        if (res == null || !res.ok) return;
+        java.util.Set<String> inList = new java.util.HashSet<>();
+        for (String n : res.seenInList) inList.add(n.toUpperCase());
+        java.util.Set<String> pending = new java.util.HashSet<>();
+        for (String n : res.stationPending) pending.add(n.toUpperCase());
+        for (PackageItem p : store.visiblePackages()) {
+            if (!p.fromCainiao) continue;
+            if (!"cainiao".equals(p.channel)) continue;
+            if (p.status != Status.PICKUP) continue;
+            String num = p.trackingNumber.toUpperCase();
+            if (inList.contains(num) || pending.contains(num)) continue;
+            store.markPickedUp(p.trackingNumber, "包裹已取件");
+        }
+    }
+
     public void syncCainiao(final Callback<CainiaoClient.SyncResult> cb) {
         net.execute(new Runnable() {
             @Override
@@ -261,7 +299,8 @@ public final class QingYiApp extends Application {
                 CainiaoClient.SyncResult res = CainiaoClient.syncAll(cfg.cainiaoCookie, label, true);
                 if (res.ok) {
                     for (PackageItem p : res.packages) store.upsertFromCainiao(p);
-                    enrichCainiaoGoods(cfg.cainiaoCookie, res.packages);
+                    markCainiaoPickedUp(res);
+                    enrichCainiaoGoodsAsync(cfg.cainiaoCookie, res.packages);
                     lastSyncExpired = false;
                     lastSyncOk = true;
                     lastSyncMessage = "同步成功：" + res.packages.size() + " 件包裹";
@@ -391,6 +430,15 @@ public final class QingYiApp extends Application {
         }
         if (!wr.ok) return -1;
         int n = applyFengchao(wr);
+        // 在柜列表里消失的丰巢待取件 → 已被取走：置为已签收并清掉取件码
+        java.util.Set<String> nowIn = new java.util.HashSet<>();
+        for (FengchaoClient.Pick pick : wr.picks) nowIn.add(pick.expressId.toUpperCase());
+        for (PackageItem p : store.visiblePackages()) {
+            if (!"fengchao".equals(p.channel)) continue;
+            if (p.status != Status.PICKUP) continue;
+            if (nowIn.contains(p.trackingNumber.toUpperCase())) continue;
+            store.markPickedUp(p.trackingNumber, "已从丰巢取出");
+        }
         return n;
     }
 
@@ -475,6 +523,16 @@ public final class QingYiApp extends Application {
             store.upsertFromChannel(p, "pdd", "拼多多");
             n++;
         }
+        // 已取件检测：之前在驿站待取、这次既不在订单列表也不在驿站待取列表里的拼多多包裹 → 已取走
+        java.util.Set<String> stillThere = new java.util.HashSet<>();
+        for (PackageItem p : fr.items) stillThere.add(p.trackingNumber.toUpperCase());
+        for (String k : codes.keySet()) stillThere.add(k.toUpperCase());
+        for (PackageItem p : store.visiblePackages()) {
+            if (!"pdd".equals(p.channel)) continue;
+            if (p.status != Status.PICKUP) continue;
+            if (stillThere.contains(p.trackingNumber.toUpperCase())) continue;
+            store.markPickedUp(p.trackingNumber, "包裹已取件");
+        }
         return n;
     }
 
@@ -499,7 +557,14 @@ public final class QingYiApp extends Application {
         });
     }
 
-    // ---------- 全量同步（菜鸟 + 刷新未签收） ----------
+    // ---------- 全量同步（多源并发：菜鸟 / 丰巢 / 拼多多 / 京东 + 在途轨迹刷新） ----------
+
+    /** 单个渠道的同步结果 */
+    private static final class ChannelOutcome {
+        boolean ok;
+        boolean expired;
+        String message = "";
+    }
 
     public void syncAll(final Callback<String> cb) {
         if (syncing) {
@@ -511,70 +576,137 @@ public final class QingYiApp extends Application {
         net.execute(new Runnable() {
             @Override
             public void run() {
-                Config cfg = store.getConfig();
+                final Config cfg = store.getConfig();
+                final boolean hasCainiao = cfg.cainiaoEnabled && !cfg.cainiaoCookie.isEmpty();
+                final boolean hasFengchao = cfg.fengchaoToken != null && !cfg.fengchaoToken.isEmpty();
+                final boolean hasPdd = cfg.pddCookie != null && !cfg.pddCookie.isEmpty();
+
+                // 多源并发：每个渠道一个线程，同时开跑
+                ExecutorService pool = Executors.newFixedThreadPool(4);
+                List<java.util.concurrent.Future<ChannelOutcome>> futures = new ArrayList<>();
+                if (hasCainiao) {
+                    futures.add(pool.submit(() -> {
+                        ChannelOutcome o = new ChannelOutcome();
+                        try {
+                            String label = cfg.cainiaoAccount.isEmpty() ? "我" : cfg.cainiaoAccount;
+                            CainiaoClient.SyncResult res = CainiaoClient.syncAll(cfg.cainiaoCookie, label, true);
+                            if (res.ok) {
+                                for (PackageItem p : res.packages) store.upsertFromCainiao(p);
+                                markCainiaoPickedUp(res);
+                                notifyDataChanged();
+                                enrichCainiaoGoodsAsync(cfg.cainiaoCookie, res.packages);
+                                o.ok = true;
+                                o.message = "菜鸟 " + res.packages.size() + " 件";
+                            } else {
+                                o.expired = res.expired;
+                                o.message = res.error;
+                            }
+                        } catch (Exception e) {
+                            o.message = "菜鸟同步异常";
+                        }
+                        return o;
+                    }));
+                }
+                if (hasFengchao) {
+                    futures.add(pool.submit(() -> {
+                        ChannelOutcome o = new ChannelOutcome();
+                        try {
+                            int n = syncFengchaoNow();
+                            if (n >= 0) {
+                                notifyDataChanged();
+                                o.ok = true;
+                                o.message = "丰巢 " + n + " 件在柜";
+                            }
+                        } catch (Exception ignored) {
+                        }
+                        return o;
+                    }));
+                }
+                if (hasPdd) {
+                    futures.add(pool.submit(() -> {
+                        ChannelOutcome o = new ChannelOutcome();
+                        try {
+                            int n = syncPddNow();
+                            if (n >= 0) {
+                                notifyDataChanged();
+                                o.ok = true;
+                                o.message = "拼多多 " + n + " 条";
+                            }
+                        } catch (Exception ignored) {
+                        }
+                        return o;
+                    }));
+                }
+
+                // 先收集渠道结果（不阻塞 UI），同时刷新在途轨迹（也并发）
                 StringBuilder msg = new StringBuilder();
                 boolean okAny = false;
-                // 1) 菜鸟账号
-                if (cfg.cainiaoEnabled && !cfg.cainiaoCookie.isEmpty()) {
-                    String label = cfg.cainiaoAccount.isEmpty() ? "我" : cfg.cainiaoAccount;
-                    CainiaoClient.SyncResult res = CainiaoClient.syncAll(cfg.cainiaoCookie, label, true);
-                    if (res.ok) {
-                        for (PackageItem p : res.packages) store.upsertFromCainiao(p);
-                        enrichCainiaoGoods(cfg.cainiaoCookie, res.packages);
-                        okAny = true;
-                        lastSyncExpired = false;
-                        msg.append("菜鸟同步 ").append(res.packages.size()).append(" 件");
-                    } else {
-                        lastSyncExpired = res.expired;
-                        msg.append(res.error);
-                    }
-                }
-                // 1b) 其它渠道：丰巢
-                if (cfg.fengchaoToken != null && !cfg.fengchaoToken.isEmpty()) {
+                boolean expiredAny = false;
+                List<String> errors = new ArrayList<>();
+                for (java.util.concurrent.Future<ChannelOutcome> f : futures) {
                     try {
-                        int n = syncFengchaoNow();
-                        if (n >= 0) {
+                        ChannelOutcome o = f.get();
+                        if (o.ok) {
                             okAny = true;
                             if (msg.length() > 0) msg.append("，");
-                            msg.append("丰巢 ").append(n).append(" 件在柜");
+                            msg.append(o.message);
+                        } else if (o.expired) {
+                            expiredAny = true;
+                            if (!o.message.isEmpty()) errors.add(o.message);
+                        } else if (!o.message.isEmpty()) {
+                            errors.add(o.message);
                         }
                     } catch (Exception ignored) {
                     }
                 }
-                if (cfg.pddCookie != null && !cfg.pddCookie.isEmpty()) {
-                    try {
-                        int n = syncPddNow();
-                        if (n >= 0) {
-                            okAny = true;
-                            if (msg.length() > 0) msg.append("，");
-                            msg.append("拼多多 ").append(n).append(" 条");
-                        }
-                    } catch (Exception ignored) {
-                    }
-                }
-                // 2) 刷新在途包裹轨迹
-                List<PackageItem> all = store.allPackages();
-                int refreshed = 0, failed = 0;
+                pool.shutdown();
+
+                // 2) 并发刷新在途包裹轨迹（最多 6 个并发，避免串行等待）
+                final List<PackageItem> all = store.allPackages();
+                List<PackageItem> toRefresh = new ArrayList<>();
                 for (PackageItem p : all) {
                     if (p.hidden || p.demo || p.archived) continue;
                     if (p.status == Status.DELIVERED || p.status == Status.RETURNED) continue;
                     // 菜鸟已给完整状态的待取件，不必再逐个查公共源（省请求）
                     if (p.fromCainiao && p.status == Status.PICKUP) continue;
-                    TrackAggregator.Aggregated r = TrackAggregator.track(cfg, p.trackingNumber, p.carrierCode.isEmpty() ? null : p.carrierCode, p.phoneTail);
-                    store.upsertFromTrack(r, p.phoneTail, p.remark, p.accountLabel, p.title);
-                    refreshed++;
-                    if (!r.ok) failed++;
-                    try {
-                        Thread.sleep(250);
-                    } catch (InterruptedException ignored) {
+                    toRefresh.add(p);
+                }
+                int refreshed = 0, failed = 0;
+                if (!toRefresh.isEmpty()) {
+                    ExecutorService trackPool = Executors.newFixedThreadPool(Math.min(6, toRefresh.size()));
+                    List<java.util.concurrent.Future<Boolean>> tf = new ArrayList<>();
+                    for (final PackageItem p : toRefresh) {
+                        tf.add(trackPool.submit(() -> {
+                            try {
+                                TrackAggregator.Aggregated r = TrackAggregator.track(cfg, p.trackingNumber, p.carrierCode.isEmpty() ? null : p.carrierCode, p.phoneTail);
+                                store.upsertFromTrack(r, p.phoneTail, p.remark, p.accountLabel, p.title);
+                                return r.ok;
+                            } catch (Exception e) {
+                                return false;
+                            }
+                        }));
+                    }
+                    trackPool.shutdown();
+                    for (java.util.concurrent.Future<Boolean> f : tf) {
+                        try {
+                            if (f.get()) {
+                                refreshed++;
+                            } else {
+                                failed++;
+                            }
+                        } catch (Exception ignored) {
+                            failed++;
+                        }
                     }
                 }
-                if (refreshed > 0) {
-                    okAny = true;
+                if (refreshed > 0 || failed > 0) {
+                    if (refreshed > 0) okAny = true;
                     if (msg.length() > 0) msg.append("，");
-                    msg.append("刷新 ").append(refreshed).append(" 件");
+                    msg.append("刷新 ").append(refreshed + failed).append(" 件");
                     if (failed > 0) msg.append("（").append(failed).append(" 件未更新）");
                 }
+                if (msg.length() == 0 && !errors.isEmpty()) msg.append(errors.get(0));
+                lastSyncExpired = expiredAny;
                 lastSyncOk = okAny;
                 lastSyncMessage = msg.length() == 0 ? "没有可同步的账号或包裹" : msg.toString();
                 markSynced();

@@ -329,6 +329,11 @@ public final class CoreSelfTest {
             eq(locker.pickupCodeState, "openBox", "cainiao e2e: openBox downgrade");
             eq(locker.title, "柜机包裹商品", "cainiao e2e: locker feature recommend title");
             eq(locker.imageUrl, "https://img.alicdn.com/bao/uploaded/i3/O1CN01locker.png", "cainiao e2e: locker feature recommend pic resolved");
+            // 状态映射：SIGNED / TMS_SIGN / PICKED_UP 都算已签收；取件文本推断为已签收
+            eq(StatusMapper.mapCainiaoStatus("SIGNED"), Status.DELIVERED, "status: SIGNED -> delivered");
+            eq(StatusMapper.mapCainiaoStatus("TMS_SIGN"), Status.DELIVERED, "status: TMS_SIGN -> delivered");
+            eq(StatusMapper.mapCainiaoStatus("PICKED_UP"), Status.DELIVERED, "status: PICKED_UP -> delivered");
+            eq(StatusMapper.inferStatusFromText("包裹已取走，感谢使用"), Status.DELIVERED, "status: picked text -> delivered");
 
             // 4) Store：入库 + 提醒 + 持久化重载
             File dir = new File(".scratch/jvm-test-store-cainiao");
@@ -363,6 +368,24 @@ public final class CoreSelfTest {
             eq(store2.visiblePackages().size(), 6, "cainiao e2e: reload count");
             eq(store2.byNumber("773123456789012").pickupCode, "5-1-2038", "cainiao e2e: reload pickup code");
             eq(store2.byNumber("SF1234567890123").status, Status.DELIVERED, "cainiao e2e: reload status");
+
+            // 已取件保护：已签收的包裹再收到旧的"待取件"渠道数据，不会被拉回待取件
+            PackageItem stale = new PackageItem();
+            stale.trackingNumber = "773123456789012";
+            stale.carrierCode = "shentong";
+            stale.carrierName = "申通快递";
+            stale.status = Status.PICKUP;
+            stale.pickupCode = "5-1-2038";
+            stale.fromCainiao = true;
+            stale.channel = "pdd";
+            store.upsertFromChannel(stale, "pdd", "拼多多");
+            eq(store.byNumber("773123456789012").status, Status.PICKUP, "store: normal pickup still allowed when not delivered");
+            store.markPickedUp("773123456789012", "包裹已取件");
+            eq(store.byNumber("773123456789012").status, Status.DELIVERED, "store: markPickedUp -> delivered");
+            eq(store.byNumber("773123456789012").pickupCode, "", "store: markPickedUp clears pickup code");
+            store.upsertFromChannel(stale, "pdd", "拼多多");
+            eq(store.byNumber("773123456789012").status, Status.DELIVERED, "store: delivered protected from stale pickup");
+            eq(store.byNumber("773123456789012").pickupCode, "", "store: stale pickup code not restored");
             deleteDir(dir);
         } finally {
             Mtop.setGatewayOverrideForTest(null, null, 0);

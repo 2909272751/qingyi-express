@@ -17,7 +17,7 @@ public final class StatusMapper {
     }
 
     private static final Pattern PLACEHOLDER = Pattern.compile("查无结果|暂无轨迹|暂无信息|暂无物流|无轨迹|无记录|没有找到|未查到|单号不存在|查询无结果|数据未更新");
-    private static final Pattern P_DELIVERED = Pattern.compile("已签收|签收成功|已妥投|本人签收|已代收|已取件|代签收|已投递|已领取|已签收|签收人|感谢使用");
+    private static final Pattern P_DELIVERED = Pattern.compile("已签收|签收成功|已妥投|本人签收|已代收|已取件|代签收|已投递|已领取|已被领取|已取走|已被取走|已取出|取件成功|取件完成|已完成取件|已从[^，。；;]{0,12}取出|签收人|感谢使用");
     private static final Pattern P_RETURNED = Pattern.compile("退回|退件|已退签|退回寄件人|返仓");
     private static final Pattern P_EXCEPTION = Pattern.compile("拒签|拒收|异常|疑难|丢失|破损|滞留|派送失败|投递失败|无法联系|地址不详|无人接收|超时未取");
     private static final Pattern P_OUT = Pattern.compile("派送中|派件中|正在派送|派送员|安排派送|开始派送|正在为您派送|派送进行|待取件|到站|已到达驿站|待领取|请凭取件码|取件码|营业点】派送|由【[^】]*】派送|正在派送中|已安排投递|正在投递");
@@ -101,36 +101,39 @@ public final class StatusMapper {
         }
     }
 
-    /** 菜鸟 logisticsStatus 映射 */
+    /** 菜鸟 logisticsStatus 映射（兼容 SIGN/SIGNED/TMS_SIGN/DELIVERED 及 PICKED 系列，未知状态码由调用方再按文本兜底） */
     public static Status mapCainiaoStatus(String status) {
         if (status == null) return Status.UNKNOWN;
-        switch (status) {
-            case "SIGN": return Status.DELIVERED;
-            case "SEND": case "SENDING": return Status.OUT_FOR_DELIVERY;
+        switch (status.trim().toUpperCase()) {
+            case "SIGN": case "SIGNED": case "TMS_SIGN": case "DELIVERED":
+            case "PICKED": case "PICKEDUP": case "PICKED_UP": case "TAKEN":
+                return Status.DELIVERED;
+            case "SEND": case "SENDING": case "DELIVERING": return Status.OUT_FOR_DELIVERY;
             case "TRANSIT": case "TRANSPORT": case "RESEND": return Status.IN_TRANSIT;
-            case "ACCEPT": case "GOT": return Status.PICKED_UP;
+            case "ACCEPT": case "GOT": case "CONSIGN": return Status.PICKED_UP;
             case "CREATE": return Status.PENDING;
             case "STATION": case "AGENT_SIGN": return Status.PICKUP;
-            case "RETURN": return Status.RETURNED;
-            case "FAIL": case "FAILED": return Status.EXCEPTION;
+            case "RETURN": case "REJECT": return Status.RETURNED;
+            case "FAIL": case "FAILED": case "EXCEPTION": case "LOST": return Status.EXCEPTION;
             default: return Status.UNKNOWN;
         }
     }
 
     public static String cainiaoStatusText(String status) {
         if (status == null) return "未知";
-        switch (status) {
-            case "SIGN": return "已签收";
-            case "SEND": case "SENDING": return "派送中";
+        switch (status.trim().toUpperCase()) {
+            case "SIGN": case "SIGNED": case "TMS_SIGN": case "DELIVERED":
+            case "PICKED": case "PICKEDUP": case "PICKED_UP": case "TAKEN":
+                return "已签收";
+            case "SEND": case "SENDING": case "DELIVERING": return "派送中";
             case "TRANSIT": case "TRANSPORT": return "运输中";
-            case "ACCEPT": case "GOT": return "已揽收";
+            case "ACCEPT": case "GOT": case "CONSIGN": return "已揽收";
             case "CREATE": return "已下单";
             case "STATION": return "到站待取";
             case "AGENT_SIGN": return "待取件";
             case "RESEND": return "转投";
-            case "RETURN": return "退回";
-            case "FAIL": return "派送异常";
-            case "FAILED": return "物流异常";
+            case "RETURN": case "REJECT": return "退回";
+            case "FAIL": case "FAILED": case "EXCEPTION": case "LOST": return "物流异常";
             default: return status;
         }
     }

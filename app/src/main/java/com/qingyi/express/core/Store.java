@@ -277,8 +277,18 @@ public final class Store {
         if (incoming.events.size() > existing.events.size() || existing.events.isEmpty()) {
             if (!incoming.events.isEmpty()) existing.events = new ArrayList<>(incoming.events);
         }
-        if (existing.events.isEmpty() || incoming.status == Status.PICKUP || incoming.status == Status.DELIVERED || incoming.status == Status.EXCEPTION || incoming.status == Status.RETURNED) {
-            if (incoming.status != Status.UNKNOWN) existing.status = incoming.status;
+        // 终态保护：已签收/已退回的包裹，不能被旧渠道残留的"待取件/未知"状态拉回待取件
+        if (existing.status == Status.DELIVERED && incoming.status != Status.RETURNED) {
+            // 保持已签收
+        } else if (incoming.status != Status.UNKNOWN
+                && (existing.events.isEmpty() || incoming.status == Status.PICKUP || incoming.status == Status.DELIVERED
+                || incoming.status == Status.EXCEPTION || incoming.status == Status.RETURNED)) {
+            existing.status = incoming.status;
+        }
+        // 已取件/已签收：清掉过期的取件码与驿站待取状态，避免详情页继续显示"待取件"
+        if (existing.status == Status.DELIVERED || existing.status == Status.RETURNED) {
+            existing.pickupCode = "";
+            existing.pickupCodeState = "";
         }
         if (!incoming.sourceLabel.isEmpty() && existing.sourceLabel.isEmpty()) existing.sourceLabel = incoming.sourceLabel;
         existing.source = existing.source.isEmpty() ? channelId : existing.source;
@@ -427,6 +437,31 @@ public final class Store {
             p.updatedAt = nowIso();
             persistPackages();
         }
+    }
+
+    /**
+     * 渠道确认包裹已被取走/签收（例如丰巢在柜列表里消失、菜鸟驿站列表里消失）：
+     * 把待取件置为已签收、清掉取件码，并记一条轨迹。
+     */
+    public synchronized PackageItem markPickedUp(String trackingNumber, String reason) {
+        ensureLoaded();
+        PackageItem p = packages.get(key(trackingNumber));
+        if (p == null) return null;
+        if (p.status == Status.DELIVERED) return p;
+        Status prev = p.status;
+        p.status = Status.DELIVERED;
+        p.pickupCode = "";
+        p.pickupCodeState = "";
+        String now = nowIso();
+        List<Model.TrackEvent> ev = new ArrayList<>();
+        ev.add(new Model.TrackEvent(now, reason == null || reason.isEmpty() ? "包裹已取件" : reason, null));
+        ev.addAll(p.events);
+        p.events = StatusMapper.normalizeEvents(ev);
+        p.updatedAt = now;
+        p.fetchedAt = now;
+        maybeAlert(p, prev, p.status, false);
+        persistPackages();
+        return p;
     }
 
     /** 删除包裹：菜鸟来源的仅标记隐藏（避免下次同步又拉回来），其余直接移除 */
