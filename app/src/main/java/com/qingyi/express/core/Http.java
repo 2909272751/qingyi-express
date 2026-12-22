@@ -56,6 +56,7 @@ public final class Http {
 
     private static Response request(String method, String url, Map<String, String> headers, String body, int timeoutMs) throws IOException {
         HttpURLConnection conn = null;
+        boolean failed = true;
         try {
             conn = (HttpURLConnection) new URL(url).openConnection();
             conn.setRequestMethod(method);
@@ -79,7 +80,17 @@ public final class Http {
             }
             int code = conn.getResponseCode();
             InputStream is = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
-            byte[] raw = is == null ? new byte[0] : readAllBytes(is);
+            byte[] raw = new byte[0];
+            if (is != null) {
+                try {
+                    raw = readAllBytes(is);
+                } finally {
+                    try {
+                        is.close();
+                    } catch (IOException ignored) {
+                    }
+                }
+            }
             String text = new String(raw, StandardCharsets.UTF_8);
             Map<String, String> hs = new LinkedHashMap<>();
             List<String> cookies = new java.util.ArrayList<>();
@@ -92,9 +103,11 @@ public final class Http {
                     hs.put(k.toLowerCase(), e.getValue().get(0));
                 }
             }
+            failed = false;
             return new Response(code, text, raw, hs, cookies);
         } finally {
-            if (conn != null) conn.disconnect();
+            // 读完响应后不主动 disconnect，让 HttpURLConnection 复用 keep-alive 连接（减少 TLS 握手耗时）
+            if (conn != null && failed) conn.disconnect();
         }
     }
 

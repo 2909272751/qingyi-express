@@ -257,6 +257,13 @@ public class HomePage {
             syncRow.addView(new View(activity), Ui.lp(0, 1, 1));
         }
         content.addView(syncRow);
+        // ---- 同步耗时（每个渠道分别花了多久） ----
+        if (!app.lastSyncTiming().isEmpty() && !syncing) {
+            TextView timing = Ui.text(activity, "耗时：" + app.lastSyncTiming(), 11f, Ui.ink3(), false);
+            timing.setPadding(Ui.dpi(activity, 2), 0, 0, Ui.dpi(activity, 2));
+            timing.setMaxLines(2);
+            content.addView(timing);
+        }
 
         // ---- 统计 ----
         int pickup = 0, transit = 0, delivered = 0, exception = 0;

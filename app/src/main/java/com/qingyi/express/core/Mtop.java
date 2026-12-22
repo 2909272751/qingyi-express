@@ -176,7 +176,7 @@ public final class Mtop {
             if (r.success) return r;
             if (!r.tokenError()) return r;
             try {
-                Thread.sleep(600);
+                Thread.sleep(120);
             } catch (InterruptedException ignored) {
             }
         }
