@@ -209,8 +209,16 @@ public class SettingsPage {
                 editKdniao();
             }
         }));
+        keys.addView(divider());
+        boolean wx = cfg.wanxiangKey != null && !cfg.wanxiangKey.isEmpty();
+        keys.addView(settingRow("万象数据 API", wx ? "已配置 · 作为快递单号轨迹兜底数据源（sk-…）" : "未配置 · 点击填写万象数据 API Key（sk- 开头）", R.drawable.ic_truck, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                editWanxiang();
+            }
+        }));
         content.addView(keys);
-        TextView kHint = Ui.text(activity, "数据源顺序：快递100 企业版 → 快递鸟 → 快递100 公共源。官方接口需要到对应平台注册获取密钥，适合长期/商用。", 11.5f, Ui.ink3(), false);
+        TextView kHint = Ui.text(activity, "数据源顺序：快递100 企业版 → 快递鸟 → 万象数据 → 快递100 公共源。官方接口需要到对应平台注册获取密钥，适合长期/商用。", 11.5f, Ui.ink3(), false);
         kHint.setPadding(Ui.dpi(activity, 6), Ui.dpi(activity, 6), Ui.dpi(activity, 6), 0);
         kHint.setLineSpacing(0, 1.25f);
         content.addView(kHint);
@@ -274,6 +282,39 @@ public class SettingsPage {
                     public void onClick(android.content.DialogInterface d, int w) {
                         cfg.kuaidi100Key = "";
                         cfg.kuaidi100Customer = "";
+                        QingYiApp.get().saveConfig(cfg);
+                        rebuild();
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void editWanxiang() {
+        LinearLayout box = Ui.column(activity);
+        box.setPadding(Ui.dpi(activity, 20), Ui.dpi(activity, 8), Ui.dpi(activity, 20), 0);
+        final EditText key = field("sk-...", cfg.wanxiangKey);
+        box.addView(Ui.text(activity, "万象数据 API Key（sk- 开头）", 12, Ui.ink2(), false));
+        box.addView(key);
+        TextView tip = Ui.text(activity, "用于快递单号轨迹查询与手机尾号校验兜底（api.vsaa.cn），按次消耗万象积分。", 11, Ui.ink3(), false);
+        tip.setPadding(0, Ui.dpi(activity, 8), 0, 0);
+        box.addView(tip);
+        new android.app.AlertDialog.Builder(activity)
+                .setTitle("万象数据 API")
+                .setView(box)
+                .setPositiveButton("保存", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        cfg.wanxiangKey = key.getText().toString().trim();
+                        QingYiApp.get().saveConfig(cfg);
+                        Toast.makeText(activity, cfg.wanxiangKey.isEmpty() ? "已清除" : "已保存", Toast.LENGTH_SHORT).show();
+                        rebuild();
+                    }
+                })
+                .setNeutralButton("清除", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        cfg.wanxiangKey = "";
                         QingYiApp.get().saveConfig(cfg);
                         rebuild();
                     }

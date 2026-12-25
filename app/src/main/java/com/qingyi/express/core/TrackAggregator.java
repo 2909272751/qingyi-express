@@ -9,7 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 轨迹查询聚合：官方授权数据源优先（快递100 企业版 → 快递鸟），快递100 公共源兜底，DEMO 单号走演示数据。
+ * 轨迹查询聚合：官方授权数据源优先（快递100 企业版 → 快递鸟 → 万象数据），快递100 公共源兜底，DEMO 单号走演示数据。
  */
 public final class TrackAggregator {
     private TrackAggregator() {
@@ -56,7 +56,8 @@ public final class TrackAggregator {
 
         boolean official = !cfg.kuaidi100Key.isEmpty() && !cfg.kuaidi100Customer.isEmpty();
         boolean kdniao = !cfg.kdniaoId.isEmpty() && !cfg.kdniaoKey.isEmpty();
-        if (!official && !kdniao && !cfg.publicEnabled) {
+        boolean wanxiang = cfg.wanxiangKey != null && !cfg.wanxiangKey.isEmpty();
+        if (!official && !kdniao && !wanxiang && !cfg.publicEnabled) {
             fail.error = "没有可用的数据源，请在设置中开启公共源或配置官方接口";
             return fail;
         }
@@ -71,6 +72,7 @@ public final class TrackAggregator {
             List<TrackResult> results = new ArrayList<>();
             if (official) results.add(TrackProviders.trackOfficial(cfg, num, code, phone));
             if (kdniao) results.add(TrackProviders.trackKdniao(cfg, num, code, phone));
+            if (wanxiang) results.add(TrackProviders.trackWanxiang(cfg, num, code, phone));
             if (cfg.publicEnabled) results.add(TrackProviders.trackPublic(num, code, phone));
             for (TrackResult r : results) {
                 if (r.ok) {

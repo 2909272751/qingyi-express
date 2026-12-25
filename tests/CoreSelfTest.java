@@ -566,6 +566,20 @@ public final class CoreSelfTest {
         eq(noCookie.ok, false, "pdd fetchOrders: no cookie rejected");
         eq(noCookie.expired, true, "pdd fetchOrders: no cookie expired");
 
+        // 4d) 万象数据：承运商编码映射 + 未配置 Key 的安全返回
+        eq(TrackProviders.wanxiangCarrierCode("shunfeng", "顺丰速运"), "shunfeng", "wanxiang: sf code");
+        eq(TrackProviders.wanxiangCarrierCode("SF", "顺丰速运"), "shunfeng", "wanxiang: SF shipperCode");
+        eq(TrackProviders.wanxiangCarrierCode("ZTO", "中通快递"), "zhongtong", "wanxiang: ZTO");
+        eq(TrackProviders.wanxiangCarrierCode("yuantong", "圆通速递"), "yuantong", "wanxiang: yuantong");
+        eq(TrackProviders.wanxiangCarrierCode("STO", "申通快递"), "shentong", "wanxiang: STO");
+        eq(TrackProviders.wanxiangCarrierCode("YD", "韵达速递"), "yunda", "wanxiang: YD");
+        eq(TrackProviders.wanxiangCarrierCode("JTSD", "极兔速递"), "jtexpress", "wanxiang: JTSD");
+        eq(TrackProviders.wanxiangCarrierCode("EMS", "EMS"), "ems", "wanxiang: EMS");
+        eq(TrackProviders.wanxiangCarrierCode("YZPY", "邮政快递包裹"), "youzhengguonei", "wanxiang: YZPY");
+        Config wxEmpty = new Config();
+        eq(TrackProviders.trackWanxiang(wxEmpty, "SF1234567890123", "shunfeng", "").ok, false, "wanxiang: no key rejected");
+        eq(TrackProviders.trackWanxiangNiao(wxEmpty, "SF1234567890123", "shunfeng", "").ok, false, "wanxiang niao: no key rejected");
+
         // 5) 菜鸟 queryGoods：空参数安全返回
         eq(CainiaoClient.queryGoods("", "SF1234567890123"), null, "cainiao goods: empty cookie null");
         eq(CainiaoClient.queryGoods("unb=1", ""), null, "cainiao goods: empty mailNo null");

@@ -285,6 +285,7 @@ public final class Model {
         public String kdniaoId = "";
         public String kdniaoKey = "";
         public boolean publicEnabled = true;
+        public String wanxiangKey = "";      // 万象数据 API Key（sk- 开头；快递单号轨迹兜底数据源）
         public boolean autoRefreshEnabled = true;
         public int autoRefreshMinutes = 30;
         public String cainiaoCookie = "";   // 淘宝/菜鸟登录态 Cookie 字符串
@@ -314,6 +315,7 @@ public final class Model {
             m.put("kdniaoId", kdniaoId);
             m.put("kdniaoKey", kdniaoKey);
             m.put("publicEnabled", publicEnabled);
+            m.put("wanxiangKey", wanxiangKey);
             m.put("autoRefreshEnabled", autoRefreshEnabled);
             m.put("autoRefreshMinutes", autoRefreshMinutes);
             m.put("cainiaoCookie", cainiaoCookie);
@@ -343,6 +345,7 @@ public final class Model {
             c.kdniaoId = Json.str(m, "kdniaoId");
             c.kdniaoKey = Json.str(m, "kdniaoKey");
             c.publicEnabled = Json.bool(m, "publicEnabled", true);
+            c.wanxiangKey = Json.str(m, "wanxiangKey");
             c.autoRefreshEnabled = Json.bool(m, "autoRefreshEnabled", true);
             Object mins = m.get("autoRefreshMinutes");
             if (mins instanceof Number) c.autoRefreshMinutes = Math.max(10, Math.min(1440, ((Number) mins).intValue()));

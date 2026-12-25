@@ -183,6 +183,135 @@ public final class TrackProviders {
         }
     }
 
+    // ---------- 万象数据 API（api.vsaa.cn，快递单号轨迹 + 手机尾号兜底） ----------
+
+    /** 万象快递接口返回的承运商编码（顺丰/中通/圆通…的 com 或 shipperCode）→ 内部承运商 code */
+    public static String wanxiangCarrierCode(String wxCode, String wxName) {
+        String c = wxCode == null ? "" : wxCode.trim().toLowerCase(java.util.Locale.US);
+        String name = wxName == null ? "" : wxName.trim();
+        if (c.startsWith("sf")) return "shunfeng";
+        if (c.startsWith("zto") || c.startsWith("zhongtong")) return "zhongtong";
+        if (c.startsWith("yto") || c.startsWith("yuantong")) return "yuantong";
+        if (c.startsWith("sto") || c.startsWith("shentong")) return "shentong";
+        if (c.startsWith("yd") || c.startsWith("yunda")) return "yunda";
+        if (c.startsWith("jt")) return "jtexpress";
+        if (c.startsWith("jd")) return "jd";
+        if (c.equals("ems") || c.startsWith("ems")) return "ems";
+        if (c.startsWith("yzpy") || c.startsWith("youzheng") || c.startsWith("chinapost")) return "youzhengguonei";
+        if (c.startsWith("dbl") || c.startsWith("debang")) return "debangkuaidi";
+        if (c.startsWith("htky") || c.startsWith("huitong")) return "huitongkuaidi";
+        if (c.startsWith("kye") || c.startsWith("kuayue")) return "kuayue";
+        if (c.startsWith("ane")) return "annengwuliu";
+        if (c.startsWith("ztky")) return "zhongtongkuaiyun";
+        if (!name.isEmpty()) return Carriers.codeByName(name);
+        return "";
+    }
+
+    /**
+     * 万象数据「快递查询」：api.vsaa.cn/api/express/100/index.php?key=...&action=query&num=单号
+     * 返回 code=1 + data.lastResult（快递100 同构：com/state/data[].context/time/location）。
+     * 顺丰等需要手机尾号的单号可带 phone（后四位），失败时由调用方换 niao 接口重试。
+     */
+    public static TrackResult trackWanxiang(Config cfg, String number, String carrierCode, String phone) {
+        TrackResult out = new TrackResult();
+        out.source = "wanxiang";
+        out.sourceLabel = "万象数据";
+        String key = cfg.wanxiangKey == null ? "" : cfg.wanxiangKey.trim();
+        if (key.isEmpty()) {
+            out.error = "未配置万象数据 API Key";
+            return out;
+        }
+        String tail = "";
+        if (phone != null && phone.length() >= 4) tail = phone.substring(phone.length() - 4);
+        try {
+            String base = "https://api.vsaa.cn/api/express/100/index.php?key=" + enc(key) + "&action=query&num=" + enc(number);
+            if (!tail.isEmpty()) base += "&phone=" + enc(tail) + "&code=" + enc(tail);
+            Map<String, String> h = new LinkedHashMap<>();
+            h.put("Accept", "application/json");
+            Http.Response resp = Http.get(base, h, 12000);
+            Map<String, Object> json = Json.parseObject(resp.body);
+            Map<String, Object> data = Json.map(json, "data");
+            Map<String, Object> lr = Json.map(data, "lastResult");
+            String status = Json.str(data, "status");
+            String state = Json.str(lr, "state");
+            List<Object> rows = Json.list(lr, "data");
+            if (!"200".equals(status) || rows.isEmpty()) {
+                // 100 接口无结果（如顺丰要校验手机尾号）：换「通用快递」niao 接口再试
+                TrackResult second = trackWanxiangNiao(cfg, number, carrierCode, tail);
+                if (second.ok) return second;
+                String msg = Json.str(lr, "message");
+                out.error = msg.isEmpty() ? ("万象数据查询无结果（状态 " + status + "）") : msg;
+                out.retryable = !("408".equals(status) || "400".equals(status));
+                return out;
+            }
+            List<TrackEvent> raw = new ArrayList<>();
+            for (Object o : rows) {
+                Map<String, Object> d = Json.obj(o);
+                String t = Json.str(d, "time");
+                if (t.isEmpty()) t = Json.str(d, "ftime");
+                String loc = Json.str(d, "location");
+                raw.add(new TrackEvent(t, Json.str(d, "context"), loc.isEmpty() ? null : loc));
+            }
+            out.events = StatusMapper.normalizeEvents(raw);
+            out.status = StatusMapper.resolveStatus(StatusMapper.mapKuaidi100State(state, out.events), out.events);
+            String com = Json.str(lr, "com");
+            Map<String, Object> comp = Json.map(data, "company");
+            if (com.isEmpty()) com = Json.str(comp, "code");
+            String cname = Json.str(comp, "name");
+            String mapped = wanxiangCarrierCode(com, cname);
+            out.carrierCode = mapped.isEmpty() ? (carrierCode == null ? "" : carrierCode) : mapped;
+            out.carrierName = mapped.isEmpty() ? (cname.isEmpty() ? Carriers.nameOf(out.carrierCode) : cname) : Carriers.nameOf(mapped);
+            out.ok = true;
+            return out;
+        } catch (IOException e) {
+            out.error = "网络异常，无法连接万象数据";
+            return out;
+        }
+    }
+
+    /** 万象数据「通用快递」（快递鸟通道）：api.vsaa.cn/api/express/niao/index.php?key=...&num=单号&code=手机尾号 */
+    public static TrackResult trackWanxiangNiao(Config cfg, String number, String carrierCode, String tail) {
+        TrackResult out = new TrackResult();
+        out.source = "wanxiang";
+        out.sourceLabel = "万象数据";
+        String key = cfg.wanxiangKey == null ? "" : cfg.wanxiangKey.trim();
+        if (key.isEmpty()) {
+            out.error = "未配置万象数据 API Key";
+            return out;
+        }
+        try {
+            String url = "https://api.vsaa.cn/api/express/niao/index.php?key=" + enc(key) + "&num=" + enc(number);
+            if (tail != null && !tail.isEmpty()) url += "&code=" + enc(tail);
+            Map<String, String> h = new LinkedHashMap<>();
+            h.put("Accept", "application/json");
+            Http.Response resp = Http.get(url, h, 12000);
+            Map<String, Object> json = Json.parseObject(resp.body);
+            Map<String, Object> data = Json.map(json, "data");
+            List<Object> rows = Json.list(data, "traces");
+            if (!Json.bool(json, "success", false) || rows.isEmpty()) {
+                out.error = Json.str(json, "msg").isEmpty() ? "万象数据通用快递查询无结果" : Json.str(json, "msg");
+                return out;
+            }
+            List<TrackEvent> raw = new ArrayList<>();
+            for (Object o : rows) {
+                Map<String, Object> t = Json.obj(o);
+                String loc = Json.str(t, "location");
+                raw.add(new TrackEvent(Json.str(t, "acceptTime"), Json.str(t, "acceptStation"), loc.isEmpty() ? null : loc));
+            }
+            out.events = StatusMapper.normalizeEvents(raw);
+            Status st = StatusMapper.inferStatusFromText(out.events.isEmpty() ? "" : out.events.get(0).context);
+            out.status = StatusMapper.resolveStatus(st == null ? Status.IN_TRANSIT : st, out.events);
+            String code = wanxiangCarrierCode(Json.str(data, "shipperCode"), Json.str(data, "shipperName"));
+            out.carrierCode = code.isEmpty() ? (carrierCode == null ? "" : carrierCode) : code;
+            out.carrierName = Carriers.nameOf(out.carrierCode);
+            out.ok = true;
+            return out;
+        } catch (IOException e) {
+            out.error = "网络异常，无法连接万象数据";
+            return out;
+        }
+    }
+
     // ---------- 演示数据 ----------
 
     private static final String[][] CITIES = {
