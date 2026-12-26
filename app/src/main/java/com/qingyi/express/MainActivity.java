@@ -108,15 +108,24 @@ public class MainActivity extends Activity implements HomePage.Host, DetailPage.
     protected void onResume() {
         super.onResume();
         if ("home".equals(page) || "settings".equals(page)) refreshCurrent();
-        // 打开软件（回到前台）时自动同步：距上次同步超过 5 分钟且有已登录渠道，后台静默同步
+        // 只在前台工作：打开软件（回到前台）时立即刷新一次；切到后台后不再发起任何请求
         final QingYiApp app = QingYiApp.get();
+        app.setForeground(true);
         com.qingyi.express.core.Model.Config cfg = app.store.getConfig();
+        if (!cfg.syncOnOpen) return;
         boolean anyChannel = !cfg.cainiaoCookie.isEmpty() || !cfg.fengchaoToken.isEmpty()
                 || !cfg.pddCookie.isEmpty();
-        long staleMs = 120 * 1000L; // 回到前台超过 2 分钟才自动同步（避免频繁切前台反复拉接口耗电）
+        // 距上次同步超过 1 分钟才重新拉（避免从详情页返回首页等短暂切换就重复请求）
+        long staleMs = 60 * 1000L;
         if (anyChannel && !app.isSyncing() && (app.lastSyncAt() == 0 || System.currentTimeMillis() - app.lastSyncAt() > staleMs)) {
             app.syncAll(null);
         }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        QingYiApp.get().setForeground(false);
     }
 
     @Override

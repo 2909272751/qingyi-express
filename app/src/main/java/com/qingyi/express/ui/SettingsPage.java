@@ -160,39 +160,13 @@ public class SettingsPage {
         }));
         content.addView(notify);
 
-        // ===== 后台与省电 =====
-        content.addView(sectionLabel("后台与省电"));
-        LinearLayout bg = card();
-        boolean ignoring = false;
-        try {
-            android.os.PowerManager pm = (android.os.PowerManager) activity.getSystemService(android.content.Context.POWER_SERVICE);
-            ignoring = pm != null && pm.isIgnoringBatteryOptimizations(activity.getPackageName());
-        } catch (Throwable ignored) {
-        }
-        bg.addView(settingRow("忽略电池优化", ignoring ? "已允许后台运行" : "未允许 · 系统可能在后台限制同步（点击设置）", R.drawable.ic_shield, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                try {
-                    Intent i = new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
-                    i.setData(Uri.parse("package:" + activity.getPackageName()));
-                    activity.startActivity(i);
-                } catch (Throwable t) {
-                    try {
-                        activity.startActivity(new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
-                    } catch (Throwable ignored2) {
-                    }
-                }
-            }
-        }));
-        content.addView(bg);
-
-        // ===== 查询与刷新 =====
-        content.addView(sectionLabel("查询与刷新"));
+        // ===== 刷新 =====
+        content.addView(sectionLabel("刷新（只在前台）"));
         LinearLayout pref = card();
-        pref.addView(switchRow("定时自动刷新", "后台定期同步菜鸟账号并刷新在途包裹", cfg.autoRefreshEnabled, new ToggleListener() {
+        pref.addView(switchRow("打开软件时自动刷新", "每次打开或回到轻驿时立即同步一次；切到后台即停止，不驻留、不耗电", cfg.syncOnOpen, new ToggleListener() {
             @Override
             public void onToggle(boolean v) {
-                cfg.autoRefreshEnabled = v;
+                cfg.syncOnOpen = v;
                 app.saveConfig(cfg);
             }
         }));
@@ -218,19 +192,6 @@ public class SettingsPage {
             public void onToggle(boolean v) {
                 cfg.publicEnabled = v;
                 app.saveConfig(cfg);
-            }
-        }));
-        pref.addView(divider());
-        final String[] intervals = {"10 分钟", "15 分钟", "30 分钟", "60 分钟", "120 分钟", "240 分钟"};
-        final int[] mins = {10, 15, 30, 60, 120, 240};
-        int idx = 2;
-        for (int i = 0; i < mins.length; i++) if (mins[i] == cfg.autoRefreshMinutes) idx = i;
-        pref.addView(choiceRow("刷新间隔", "过于频繁可能触发数据源限流，建议 30 分钟以上", intervals, idx, new ChoiceListener() {
-            @Override
-            public void onChoice(int i) {
-                cfg.autoRefreshMinutes = mins[i];
-                app.saveConfig(cfg);
-                rebuild();
             }
         }));
         content.addView(pref);

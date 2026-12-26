@@ -23,7 +23,6 @@ import com.qingyi.express.core.TextParser;
 import com.qingyi.express.core.TrackAggregator;
 import com.qingyi.express.core.TrackProviders;
 import com.qingyi.express.notify.Notifier;
-import com.qingyi.express.refresh.AlarmScheduler;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -42,7 +41,6 @@ import java.util.concurrent.Executors;
 public final class QingYiApp extends Application {
     public static final String CHANNEL_ALERTS = "alerts";
     public static final String CHANNEL_PICKUP = "pickup";
-    public static final String CHANNEL_SYNC = "sync";
 
     private static QingYiApp instance;
     public Store store;
@@ -97,7 +95,6 @@ public final class QingYiApp extends Application {
             }
         });
         createChannels();
-        AlarmScheduler.schedule(this);
         installCrashLogger();
     }
 
@@ -181,11 +178,8 @@ public final class QingYiApp extends Application {
             alerts.setDescription("包裹被揽收、派送、签收或异常时提醒");
             NotificationChannel pickup = new NotificationChannel(CHANNEL_PICKUP, "到站取件提醒", NotificationManager.IMPORTANCE_HIGH);
             pickup.setDescription("包裹到达驿站/快递柜，含取件码");
-            NotificationChannel sync = new NotificationChannel(CHANNEL_SYNC, "后台同步", NotificationManager.IMPORTANCE_LOW);
-            sync.setDescription("菜鸟账号同步与定时刷新进度");
             nm.createNotificationChannel(alerts);
             nm.createNotificationChannel(pickup);
-            nm.createNotificationChannel(sync);
         }
     }
 
@@ -752,11 +746,6 @@ public final class QingYiApp extends Application {
                 final boolean hasCainiao = cfg.cainiaoEnabled && !cfg.cainiaoCookie.isEmpty();
                 final boolean hasFengchao = cfg.fengchaoToken != null && !cfg.fengchaoToken.isEmpty();
                 final boolean hasPdd = cfg.pddCookie != null && !cfg.pddCookie.isEmpty();
-                // 后台/定时同步时显示渠道级进度通知（前台静默，避免打扰）
-                final boolean showProgress = !isAppForeground() && cfg.notifyEnabled;
-                final StringBuilder progress = new StringBuilder();
-                if (showProgress) Notifier.syncProgress(QingYiApp.this, "正在同步…", true);
-
                 // 多源并发：每个渠道一个线程，同时开跑（复用共享线程池，避免每次同步新建/销毁线程耗电）
                 ExecutorService pool = syncPool();
                 List<java.util.concurrent.Future<ChannelOutcome>> futures = new ArrayList<>();
@@ -780,7 +769,6 @@ public final class QingYiApp extends Application {
                                 enrichCainiaoGoodsAsync(cfg.cainiaoCookie, res.packages);
                                 o.ok = true;
                                 o.message = "菜鸟 " + res.packages.size() + " 件";
-                                if (showProgress) Notifier.syncProgress(QingYiApp.this, progressText(progress, "菜鸟 ✓ " + res.packages.size() + " 件"), true);
                             } else {
                                 o.expired = res.expired;
                                 o.message = res.error;
@@ -803,7 +791,6 @@ public final class QingYiApp extends Application {
                                 notifyDataChanged();
                                 o.ok = true;
                                 o.message = "丰巢 " + n + " 件在柜";
-                                if (showProgress) Notifier.syncProgress(QingYiApp.this, progressText(progress, "丰巢 ✓ " + n + " 件"), true);
                             }
                         } catch (Exception ignored) {
                         }
@@ -822,7 +809,6 @@ public final class QingYiApp extends Application {
                                 notifyDataChanged();
                                 o.ok = true;
                                 o.message = "拼多多 " + n + " 条";
-                                if (showProgress) Notifier.syncProgress(QingYiApp.this, progressText(progress, "拼多多 ✓ " + n + " 条"), true);
                             }
                         } catch (Exception ignored) {
                         }
@@ -869,7 +855,6 @@ public final class QingYiApp extends Application {
                 if (!errors.isEmpty() && !okAny) syncState = "partial";
                 markSynced();
                 syncing = false;
-                if (showProgress) Notifier.cancelSync(QingYiApp.this);
                 notifyDataChanged();
                 final String out = lastSyncMessage;
                 final boolean okFinal = okAny;
@@ -898,25 +883,20 @@ public final class QingYiApp extends Application {
         return sb.toString();
     }
 
-    /** App 是否在前台（Activity 可见） */
-    private boolean isAppForeground() {
-        try {
-            android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
-            if (am == null) return true;
-            java.util.List<android.app.ActivityManager.RunningAppProcessInfo> procs = am.getRunningAppProcesses();
-            if (procs == null) return true;
-            for (android.app.ActivityManager.RunningAppProcessInfo pi : procs) {
-                if (pi.processName.equals(getPackageName())) {
-                    return pi.importance == android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND;
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        return true;
+    /** 前台状态：由 MainActivity onResume/onPause 维护；切到后台后不再发起新的轨迹刷新（不驻留后台） */
+    private volatile boolean foreground;
+
+    public void setForeground(boolean fg) {
+        foreground = fg;
+    }
+
+    public boolean isForeground() {
+        return foreground;
     }
 
     /** 并发刷新在途包裹轨迹（最多 6 路），完成后把耗时追加到 lastSyncTiming 并刷新界面 */
     private void refreshTransitTracks(final Config cfg) {
+        if (!foreground) return; // 只在前台刷新，切后台不发起新请求
         List<PackageItem> all = store.allPackages();
         final List<PackageItem> toRefresh = new ArrayList<>();
         long nowMs = System.currentTimeMillis();
@@ -947,6 +927,7 @@ public final class QingYiApp extends Application {
         List<java.util.concurrent.Future<Boolean>> tf = new ArrayList<>();
         for (final PackageItem p : toRefresh) {
             tf.add(trackPool.submit(() -> {
+                if (!foreground) return false;
                 try {
                     TrackAggregator.Aggregated r = TrackAggregator.track(cfg, p.trackingNumber, p.carrierCode.isEmpty() ? null : p.carrierCode, p.phoneTail);
                     store.upsertFromTrack(r, p.phoneTail, p.remark, p.accountLabel, p.title);
@@ -1098,19 +1079,11 @@ public final class QingYiApp extends Application {
         });
     }
 
-    private volatile String lastSchedKey = "";
-
     public void saveConfig(final Config c) {
         io.execute(new Runnable() {
             @Override
             public void run() {
                 store.saveConfig(c);
-                // 只有刷新开关/间隔变了才重排定时任务，其他配置保存不重置计时（省电、避免频繁唤醒）
-                String key = c.autoRefreshEnabled + "|" + c.autoRefreshMinutes;
-                if (!key.equals(lastSchedKey)) {
-                    lastSchedKey = key;
-                    AlarmScheduler.reschedule(QingYiApp.this);
-                }
                 notifyDataChanged();
             }
         });

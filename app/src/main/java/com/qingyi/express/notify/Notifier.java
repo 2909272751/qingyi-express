@@ -21,7 +21,6 @@ public final class Notifier {
     private Notifier() {
     }
 
-    public static final int ID_SYNC = 100;
     private static int seq = 1000;
 
     private static PendingIntent openApp(Context ctx, String packageId) {
@@ -96,28 +95,6 @@ public final class Notifier {
             nm.notify(nextId(), b.build());
         } catch (SecurityException ignored) {
         }
-    }
-
-    public static void syncProgress(Context ctx, String text, boolean ongoing) {
-        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
-        NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, QingYiApp.CHANNEL_SYNC)
-                .setSmallIcon(R.drawable.ic_refresh)
-                .setContentTitle("轻驿正在同步")
-                .setContentText(text)
-                .setOngoing(ongoing)
-                .setSilent(true)
-                .setOnlyAlertOnce(true)
-                .setPriority(NotificationCompat.PRIORITY_LOW)
-                .setContentIntent(openApp(ctx, null));
-        try {
-            nm.notify(ID_SYNC, b.build());
-        } catch (SecurityException ignored) {
-        }
-    }
-
-    public static void cancelSync(Context ctx) {
-        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
-        nm.cancel(ID_SYNC);
     }
 
     private static synchronized int nextId() {
