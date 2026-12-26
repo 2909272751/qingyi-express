@@ -153,7 +153,7 @@ public class HomePage {
         bottom.setPadding(Ui.dpi(activity, 14), Ui.dpi(activity, 8), Ui.dpi(activity, 14), Ui.dpi(activity, 12));
         bottom.setBackgroundColor(Ui.surface());
         search = new EditText(activity);
-        search.setHint("输入或粘贴单号 / 短信文本");
+        search.setHint("搜索单号 / 商品 / 驿站，或粘贴文本查询");
         search.setHintTextColor(Ui.ink3());
         search.setTextColor(Ui.ink());
         search.setTextSize(13.5f);
@@ -164,8 +164,33 @@ public class HomePage {
         search.setOnEditorActionListener(new TextView.OnEditorActionListener() {
             @Override
             public boolean onEditorAction(TextView v, int actionId, android.view.KeyEvent event) {
-                submitManual();
+                String t = search.getText().toString().trim();
+                // 有内容且看起来像单号/短信文本 → 查询添加；否则仅做列表筛选
+                if (t.length() >= 6 && (com.qingyi.express.core.StatusMapper.isValidTrackingNumber(com.qingyi.express.core.StatusMapper.cleanTrackingNumber(t)) || com.qingyi.express.core.TextParser.looksLikeLogistics(t))) {
+                    submitManual();
+                } else {
+                    query = t;
+                    rebuild();
+                }
                 return true;
+            }
+        });
+        search.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                String t = s == null ? "" : s.toString().trim();
+                if (!t.equals(query)) {
+                    query = t;
+                    rebuild();
+                }
             }
         });
         bottom.addView(search, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
@@ -241,11 +266,11 @@ public class HomePage {
         box.setPadding(Ui.dpi(activity, 20), Ui.dpi(activity, 10), Ui.dpi(activity, 20), 0);
         final EditText input = new EditText(activity);
         input.setHint("粘贴快递单号或整段短信文本");
-        input.setHintTextColor(Ui.ink3());
-        input.setTextColor(Ui.ink());
+        input.setHintTextColor(0xFF7C8A82);
+        input.setTextColor(0xFF16211C);
         input.setTextSize(13.5f);
         input.setMinLines(2);
-        input.setBackground(Ui.stroke(Ui.surface2(), Ui.line(), 1, Ui.dp(activity, 10)));
+        input.setBackground(Ui.stroke(0xFFFFFFFF, 0xFFDDE2DA, 1, Ui.dp(activity, 10)));
         input.setPadding(Ui.dpi(activity, 10), Ui.dpi(activity, 9), Ui.dpi(activity, 10), Ui.dpi(activity, 9));
         box.addView(input, Ui.matchWrap());
         final TextView tip = Ui.text(activity, "支持单个单号，也支持整段物流短信（自动提取单号/取件码/驿站）", 11.5f, Ui.ink3(), false);
@@ -352,10 +377,13 @@ public class HomePage {
         });
     }
 
+    private String query = ""; // 搜索框输入的筛选关键字（空 = 不筛选）
+
     private void rebuild() {
         QingYiApp app = QingYiApp.get();
         Config cfg = app.store.getConfig();
         List<PackageItem> all = app.store.visiblePackages();
+        final int keepY = scroll.getScrollY();
         content.removeAllViews();
         final boolean syncing = app.isSyncing();
 
@@ -376,6 +404,23 @@ public class HomePage {
         View setup = buildCaptureCard(app, cfg);
         if (setup != null) content.addView(setup);
 
+        // 搜索筛选：按单号 / 商品名 / 驿站 / 快递公司过滤（输入框有内容时生效）
+        String q = query == null ? "" : query.trim().toLowerCase();
+        if (!q.isEmpty()) {
+            List<PackageItem> filtered = new ArrayList<>();
+            for (PackageItem p : all) {
+                if ((p.trackingNumber != null && p.trackingNumber.toLowerCase().contains(q))
+                        || (p.title != null && p.title.toLowerCase().contains(q))
+                        || (p.stationName != null && p.stationName.toLowerCase().contains(q))
+                        || (p.carrierName != null && p.carrierName.toLowerCase().contains(q))
+                        || (p.remark != null && p.remark.toLowerCase().contains(q))
+                        || (p.pickupCode != null && p.pickupCode.toLowerCase().contains(q))) {
+                    filtered.add(p);
+                }
+            }
+            all = filtered;
+        }
+
         // ---- 统计筛选（紧凑 chip 行，不再占 4 个大卡片） ----
         int pickup = 0, transit = 0, delivered = 0, exception = 0;
         for (PackageItem p : all) {
@@ -389,7 +434,7 @@ public class HomePage {
         chips.addView(filterChip("待取件 " + pickup, 1, pickup > 0 ? Ui.seal() : Ui.ink2()), Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         chips.addView(filterChip("在途 " + transit, 0, Ui.ink2()), Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         chips.addView(filterChip("已签收 " + delivered, 2, Ui.ink2()), Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        if (exception > 0) chips.addView(filterChip("异常 " + exception, 3, Ui.seal()), Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        if (exception > 0) chips.addView(filterChip("异常 " + exception, 4, Ui.seal()), Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         content.addView(chips);
 
         // ---- 待取件分组（按驿站汇总）：全部/在途/待取件视图下都置顶展示 ----
@@ -409,6 +454,7 @@ public class HomePage {
             if (filter == 2 && p.status != Status.DELIVERED) continue;
             if (filter == 0 && (p.status == Status.DELIVERED || p.status == Status.RETURNED || p.status == Status.PICKUP)) continue;
             if (filter == 3 && p.status == Status.PICKUP) continue; // 全部视图下待取件已在上方分组
+            if (filter == 4 && p.status != Status.EXCEPTION && p.status != Status.RETURNED) continue;
             list.add(p);
         }
         sortPackages(list);
@@ -416,11 +462,13 @@ public class HomePage {
         if (filter == 0) title = "在途与派送 " + list.size() + " 件";
         else if (filter == 1) title = showPickupGroup ? "" : "待取件 " + list.size() + " 件";
         else if (filter == 2) title = "已签收 " + list.size() + " 件";
+        else if (filter == 4) title = "异常 / 退回 " + list.size() + " 件";
         else title = list.isEmpty() ? "" : "其它包裹 " + list.size() + " 件";
         if (!title.isEmpty()) content.addView(sectionTitle(title));
 
         if (list.isEmpty() && !showPickupGroup) {
-            content.addView(emptyView(all.isEmpty()));
+            if (!q.isEmpty() && !all.isEmpty()) content.addView(emptyView(false, "没有匹配「" + q + "」的包裹"));
+            else content.addView(emptyView(all.isEmpty()));
         } else {
             for (PackageItem p : list) content.addView(packageRow(p));
         }
@@ -436,6 +484,14 @@ public class HomePage {
                 }
             });
             content.addView(cap);
+        }
+        if (keepY > 0) {
+            scroll.post(new Runnable() {
+                @Override
+                public void run() {
+                    scroll.scrollTo(0, keepY);
+                }
+            });
         }
     }
 
@@ -709,6 +765,11 @@ public class HomePage {
         LinearLayout l1 = Ui.row(activity);
         TextView carrier = Ui.text(activity, p.carrierName, 14, Ui.ink(), true);
         l1.addView(carrier);
+        String etaRow = QingYiApp.estimateEta(p);
+        if (!etaRow.isEmpty() && (p.status == Status.IN_TRANSIT || p.status == Status.OUT_FOR_DELIVERY)) {
+            TextView etv = Ui.text(activity, " · " + etaRow, 11f, Ui.ink3(), false);
+            l1.addView(etv);
+        }
         TextView badge = statusBadge(p.status);
         badge.setPadding(Ui.dpi(activity, 8), Ui.dpi(activity, 2), Ui.dpi(activity, 8), Ui.dpi(activity, 2));
         LinearLayout.LayoutParams blp = Ui.wrapWrap();
@@ -758,10 +819,60 @@ public class HomePage {
                 host.openDetail(p.id);
             }
         });
+        row.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                showRowActions(p);
+                return true;
+            }
+        });
         return row;
     }
 
+    /** 长按列表项：快捷操作（已取件 / 星标 / 归档 / 删除） */
+    private void showRowActions(final PackageItem p) {
+        final java.util.List<String> labels = new ArrayList<>();
+        final java.util.List<Integer> actions = new ArrayList<>();
+        if (p.status != Status.DELIVERED && p.status != Status.RETURNED) {
+            labels.add("标记为已取件 / 已签收");
+            actions.add(1);
+        }
+        labels.add(p.starred ? "取消星标" : "星标");
+        actions.add(2);
+        labels.add(p.archived ? "取消归档" : "归档");
+        actions.add(3);
+        labels.add("删除");
+        actions.add(4);
+        new AlertDialog.Builder(activity)
+                .setTitle(p.carrierName + " · " + p.trackingNumber)
+                .setItems(labels.toArray(new String[0]), new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int which) {
+                        int a = actions.get(which);
+                        if (a == 1) {
+                            QingYiApp.get().store.markPickedUp(p.trackingNumber, "已手动确认取件");
+                            Toast.makeText(activity, "已标记为已签收", Toast.LENGTH_SHORT).show();
+                        } else if (a == 2) {
+                            QingYiApp.get().store.updateMeta(p.id, !p.starred, null, null, null, null, null);
+                        } else if (a == 3) {
+                            QingYiApp.get().store.updateMeta(p.id, null, !p.archived, null, null, null, null);
+                        } else if (a == 4) {
+                            QingYiApp.get().store.delete(p.id);
+                            Toast.makeText(activity, "已删除", Toast.LENGTH_SHORT).show();
+                        }
+                        QingYiApp.get().notifyDataChanged();
+                        rebuild();
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
     private View emptyView(boolean noPackages) {
+        return emptyView(noPackages, null);
+    }
+
+    private View emptyView(boolean noPackages, String customHint) {
         LinearLayout box = Ui.column(activity);
         box.setGravity(Gravity.CENTER);
         box.setBackground(Ui.round(Ui.surface(), Ui.dp(activity, 18)));
@@ -771,10 +882,10 @@ public class HomePage {
         iconBox.setBackground(Ui.round(Ui.jadeSoft(), Ui.dp(activity, 16)));
         iconBox.addView(Icons.view(activity, R.drawable.ic_package, Ui.jade(), 26));
         box.addView(iconBox, Ui.lp(Ui.dpi(activity, 56), Ui.dpi(activity, 56)));
-        TextView t = Ui.text(activity, noPackages ? "还没有包裹" : "这个分类下没有包裹", 15, Ui.ink(), true);
+        TextView t = Ui.text(activity, customHint != null ? customHint : (noPackages ? "还没有包裹" : "这个分类下没有包裹"), 15, Ui.ink(), true);
         t.setPadding(0, Ui.dpi(activity, 14), 0, 0);
         box.addView(t);
-        TextView h = Ui.text(activity, noPackages ? "登录后自动同步名下包裹，或让通知/短信自动识别入库" : "切换上方分类查看其它包裹。", 12.5f, Ui.ink2(), false);
+        TextView h = Ui.text(activity, customHint != null ? "换个关键字试试" : (noPackages ? "登录后自动同步名下包裹，或让通知/短信自动识别入库" : "切换上方分类查看其它包裹。"), 12.5f, Ui.ink2(), false);
         h.setGravity(Gravity.CENTER);
         h.setPadding(0, Ui.dpi(activity, 6), 0, 0);
         box.addView(h);

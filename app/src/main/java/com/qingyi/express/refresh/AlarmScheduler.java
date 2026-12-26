@@ -49,5 +49,21 @@ public final class AlarmScheduler {
             }
         } catch (SecurityException ignored) {
         }
+        scheduleJob(ctx, intervalMs);
+    }
+
+    private static void scheduleJob(Context ctx, long intervalMs) {
+        try {
+            android.app.job.JobScheduler js = (android.app.job.JobScheduler) ctx.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+            if (js == null) return;
+            js.cancel(4202);
+            android.app.job.JobInfo info = new android.app.job.JobInfo.Builder(4202, new android.content.ComponentName(ctx, SyncJobService.class))
+                    .setMinimumLatency(intervalMs)
+                    .setOverrideDeadline(intervalMs + 5 * 60_000L)
+                    .setPersisted(true)
+                    .build();
+            js.schedule(info);
+        } catch (Throwable ignored) {
+        }
     }
 }

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 自适应图标前景：内容放在中心 66dp 安全区内 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 快递箱主体 -->
+    <path android:fillColor="#FFFFFF" android:pathData="M34,42 h40 a5,5 0 0 1,5 5 v26 a5,5 0 0 1,-5 5 h-40 a5,5 0 0 1,-5 -5 v-26 a5,5 0 0 1,5 -5 z" />
+    <!-- 箱盖阴影 -->
+    <path android:fillColor="#FFE3CC" android:pathData="M29,47 a5,5 0 0 1,5 -5 h40 a5,5 0 0 1,5 5 v3 h-50 z" />
+    <!-- 封箱带 -->
+    <path android:fillColor="#FF7A1A" android:pathData="M50,42 h8 v12 h-8 z" />
+    <!-- 速度线 -->
+    <path android:fillColor="#FF7A1A" android:pathData="M39,62 h16 v3.5 h-16 z M39,69 h10 v3.5 h-10 z" />
+    <!-- 飞鸟 -->
+    <path android:fillColor="#FFFFFF" android:pathData="M70,29 c4,-4 9,-5 13,-3 c-3,2 -6,4 -7,8 c-2,-3 -4,-4 -6,-5 z" />
+</vector>

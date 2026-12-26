@@ -13,10 +13,19 @@ import android.widget.TextView;
 
 import com.qingyi.express.core.Http;
 
+import android.content.Context;
+
+import com.qingyi.express.core.Mtop;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -28,10 +37,94 @@ public final class Thumbs {
     private Thumbs() {
     }
 
-    private static final int MAX = 96;
+    private static final int MAX = 128;
     private static final LruCache<String, Bitmap> CACHE = new LruCache<>(MAX);
     private static final ExecutorService POOL = Executors.newFixedThreadPool(3);
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final Set<String> INFLIGHT = Collections.synchronizedSet(new HashSet<String>());
+    /** 同一 URL 的等待者：加载完成后统一回填，避免同一张图被多个 ImageView 重复下载 */
+    private static final Map<String, java.util.List<Object[]>> WAITERS = Collections.synchronizedMap(new LinkedHashMap<String, java.util.List<Object[]>>());
+    private static final long DISK_MAX_BYTES = 24L * 1024 * 1024;
+    private static File diskDir;
+
+    private static File diskFile(Context c, String url) {
+        try {
+            if (diskDir == null) {
+                File base = c.getApplicationContext().getCacheDir();
+                diskDir = new File(base, "thumbs");
+                if (!diskDir.exists()) diskDir.mkdirs();
+            }
+            return new File(diskDir, Mtop.md5(url) + ".img");
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static Bitmap decodeScaled(byte[] raw) {
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(raw, 0, raw.length, opts);
+        int sample = 1;
+        int maxSide = Math.max(opts.outWidth, opts.outHeight);
+        while (maxSide / sample > 320) sample *= 2;
+        opts.inJustDecodeBounds = false;
+        opts.inSampleSize = sample;
+        return BitmapFactory.decodeByteArray(raw, 0, raw.length, opts);
+    }
+
+    private static byte[] readDisk(File f) {
+        if (f == null || !f.exists() || f.length() <= 0) return null;
+        try (FileInputStream in = new FileInputStream(f)) {
+            byte[] b = new byte[(int) f.length()];
+            int off = 0, n;
+            while (off < b.length && (n = in.read(b, off, b.length - off)) > 0) off += n;
+            return b;
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private static void writeDisk(File f, byte[] raw) {
+        if (f == null || raw == null || raw.length == 0) return;
+        try {
+            if (f.exists() && f.length() >= raw.length) {
+                f.setLastModified(System.currentTimeMillis());
+                return;
+            }
+            File tmp = new File(f.getParentFile(), f.getName() + ".tmp");
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                out.write(raw);
+            }
+            if (!tmp.renameTo(f)) {
+                if (f.exists()) f.delete();
+                tmp.renameTo(f);
+            }
+            trimDisk();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void trimDisk() {
+        try {
+            File[] files = diskDir == null ? null : diskDir.listFiles();
+            if (files == null || files.length < 40) return;
+            long total = 0;
+            for (File f : files) total += f.length();
+            if (total <= DISK_MAX_BYTES) return;
+            java.util.Arrays.sort(files, new java.util.Comparator<File>() {
+                @Override
+                public int compare(File a, File b) {
+                    return Long.compare(a.lastModified(), b.lastModified());
+                }
+            });
+            for (File f : files) {
+                if (total <= DISK_MAX_BYTES * 3 / 4) break;
+                total -= f.length();
+                f.delete();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
 
     /** 占位视图：承运商首字标（无图片或加载失败时显示） */
     public static TextView placeholder(android.content.Context c, String carrierName, int color, int sizeDp) {
@@ -65,18 +158,44 @@ public final class Thumbs {
         }
         iv.setVisibility(ImageView.GONE);
         placeholder.setVisibility(TextView.VISIBLE);
+        final Context ctx = iv.getContext().getApplicationContext();
+        final File df = diskFile(ctx, url);
+        if (!INFLIGHT.add(url)) {
+            // 同一 URL 已在加载中：登记等待，加载完成后统一回填
+            java.util.List<Object[]> list = WAITERS.get(url);
+            if (list == null) {
+                list = new java.util.ArrayList<>();
+                WAITERS.put(url, list);
+            }
+            list.add(new Object[]{iv, placeholder});
+            return;
+        }
         POOL.execute(new Runnable() {
             @Override
             public void run() {
-                final Bitmap bmp = fetch(url);
+                Bitmap bmp = null;
+                try {
+                    // 先查磁盘缓存（重启后秒出图，不重复下载）
+                    if (df != null && df.exists() && df.length() > 0) {
+                        byte[] raw = readDisk(df);
+                        bmp = raw == null ? null : decodeScaled(raw);
+                        if (bmp == null && df.exists()) df.delete(); // 损坏文件删掉重下
+                    }
+                    if (bmp == null) bmp = fetch(url, df);
+                    if (bmp != null) CACHE.put(url, bmp);
+                } finally {
+                    INFLIGHT.remove(url);
+                }
+                final Bitmap fb = bmp;
+                final java.util.List<Object[]> waiters = WAITERS.remove(url);
                 MAIN.post(new Runnable() {
                     @Override
                     public void run() {
-                        if (!url.equals(iv.getTag())) return;
-                        if (bmp != null) {
-                            iv.setImageBitmap(bmp);
-                            iv.setVisibility(ImageView.VISIBLE);
-                            placeholder.setVisibility(TextView.GONE);
+                        applyResult(iv, placeholder, url, fb);
+                        if (waiters != null) {
+                            for (Object[] w : waiters) {
+                                applyResult((ImageView) w[0], (TextView) w[1], url, fb);
+                            }
                         }
                     }
                 });
@@ -84,22 +203,26 @@ public final class Thumbs {
         });
     }
 
-    private static Bitmap fetch(String url) {
+    private static void applyResult(ImageView iv, TextView placeholder, String url, Bitmap bmp) {
+        if (iv == null || !url.equals(iv.getTag())) return;
+        if (bmp != null) {
+            iv.setImageBitmap(bmp);
+            iv.setVisibility(ImageView.VISIBLE);
+            placeholder.setVisibility(TextView.GONE);
+        }
+    }
+
+    private static Bitmap fetch(String url, File df) {
         try {
             Map<String, String> h = new LinkedHashMap<>();
             h.put("Referer", refererFor(url));
             Http.Response resp = Http.get(url, h, 8000);
             if (resp.code != 200 || resp.raw == null || resp.raw.length == 0) return null;
-            BitmapFactory.Options opts = new BitmapFactory.Options();
-            opts.inJustDecodeBounds = true;
-            BitmapFactory.decodeByteArray(resp.raw, 0, resp.raw.length, opts);
-            int sample = 1;
-            int maxSide = Math.max(opts.outWidth, opts.outHeight);
-            while (maxSide / sample > 320) sample *= 2;
-            opts.inJustDecodeBounds = false;
-            opts.inSampleSize = sample;
-            Bitmap bmp = BitmapFactory.decodeByteArray(resp.raw, 0, resp.raw.length, opts);
-            if (bmp != null) CACHE.put(url, bmp);
+            Bitmap bmp = decodeScaled(resp.raw);
+            if (bmp != null) {
+                CACHE.put(url, bmp);
+                writeDisk(df, resp.raw);
+            }
             return bmp;
         } catch (IOException e) {
             return null;

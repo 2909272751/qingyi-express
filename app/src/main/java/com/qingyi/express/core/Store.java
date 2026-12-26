@@ -31,6 +31,8 @@ public final class Store {
     private final File capturesFile;
     private Config config = new Config();
     private boolean loaded;
+    private int batchDepth;
+    private boolean persistPending;
 
     /** 自动捕获记录（通知/短信/分享/手动），用于首页"自动识别"可视化 */
     public static final class CaptureRecord {
@@ -120,7 +122,6 @@ public final class Store {
         File tmp = new File(dir, f.getName() + ".tmp");
         try (FileOutputStream out = new FileOutputStream(tmp)) {
             out.write(content.getBytes(StandardCharsets.UTF_8));
-            out.getFD().sync();
         } catch (IOException e) {
             return;
         }
@@ -538,6 +539,46 @@ public final class Store {
         persistAlerts();
     }
 
+    // ---------- 备份与恢复 ----------
+
+    /** 导出全部数据为 JSON 字符串（包裹、提醒、配置） */
+    public synchronized String exportJson() {
+        ensureLoaded();
+        List<Object> pk = new ArrayList<>();
+        for (PackageItem p : packages.values()) pk.add(p.toMap());
+        List<Object> al = new ArrayList<>();
+        for (AlertItem a : alerts) al.add(a.toMap());
+        Map<String, Object> root = new LinkedHashMap<>();
+        root.put("version", 1);
+        root.put("exportedAt", nowIso());
+        root.put("packages", pk);
+        root.put("alerts", al);
+        root.put("config", config.toMap());
+        return Json.stringify(root);
+    }
+
+    /** 从备份 JSON 恢复（覆盖当前包裹、提醒、配置）；返回恢复的包裹数，-1 表示格式错误 */
+    public synchronized int importJson(String text) {
+        ensureLoaded();
+        if (text == null || text.trim().isEmpty()) return -1;
+        Map<String, Object> root = Json.parseObject(text);
+        if (root.isEmpty() || (!root.containsKey("packages") && !root.containsKey("config"))) return -1;
+        packages.clear();
+        for (Object o : Json.list(root, "packages")) {
+            PackageItem p = PackageItem.fromMap(Json.obj(o));
+            if (!p.trackingNumber.isEmpty()) packages.put(key(p.trackingNumber), p);
+        }
+        List<AlertItem> newAlerts = new ArrayList<>();
+        for (Object o : Json.list(root, "alerts")) newAlerts.add(AlertItem.fromMap(Json.obj(o)));
+        alerts = newAlerts;
+        Map<String, Object> cm = Json.map(root, "config");
+        if (!cm.isEmpty()) config = Config.fromMap(cm);
+        persistPackages();
+        persistAlerts();
+        write(configFile, Json.stringify(config.toMap()));
+        return packages.size();
+    }
+
     // ---------- 捕获记录 ----------
 
     public synchronized void addCapture(String source, String summary, String trackingNumber) {
@@ -567,7 +608,24 @@ public final class Store {
 
     // ---------- 持久化 ----------
 
+    /** 批量写入：beginBatch 期间所有 upsert 只改内存，endBatch 时统一写盘一次 */
+    public synchronized void beginBatch() {
+        batchDepth++;
+    }
+
+    public synchronized void endBatch() {
+        if (batchDepth > 0) batchDepth--;
+        if (batchDepth == 0 && persistPending) {
+            persistPending = false;
+            persistPackages();
+        }
+    }
+
     private void persistPackages() {
+        if (batchDepth > 0) {
+            persistPending = true;
+            return;
+        }
         List<Object> list = new ArrayList<>();
         for (PackageItem p : packages.values()) list.add(p.toMap());
         write(packagesFile, Json.stringify(Json.mapOf("items", list)));

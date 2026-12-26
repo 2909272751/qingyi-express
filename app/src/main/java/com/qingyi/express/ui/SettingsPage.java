@@ -26,6 +26,8 @@ public class SettingsPage {
         void closeSettings();
         void openLogin();
         void toggleTheme();
+        void exportBackup();
+        void importBackup();
     }
 
     private final Activity activity;
@@ -169,6 +171,22 @@ public class SettingsPage {
             }
         }));
         pref.addView(divider());
+        pref.addView(settingRow("归档已签收包裹", "把已签收/已取件的包裹收进归档，首页只留待办", R.drawable.ic_archive, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                int n = 0;
+                for (com.qingyi.express.core.Model.PackageItem p : QingYiApp.get().store.visiblePackages()) {
+                    if (p.status == com.qingyi.express.core.Model.Status.DELIVERED && !p.archived && !p.starred) {
+                        QingYiApp.get().store.updateMeta(p.id, null, true, null, null, null, null);
+                        n++;
+                    }
+                }
+                QingYiApp.get().notifyDataChanged();
+                Toast.makeText(activity, "已归档 " + n + " 件已签收包裹", Toast.LENGTH_SHORT).show();
+                rebuild();
+            }
+        }));
+        pref.addView(divider());
         pref.addView(switchRow("快递100 公共源", "未配置官方密钥时用于轨迹查询与单号识别；关闭后仅用官方接口", cfg.publicEnabled, new ToggleListener() {
             @Override
             public void onToggle(boolean v) {
@@ -249,6 +267,34 @@ public class SettingsPage {
         }));
         content.addView(theme);
 
+        // ===== 备份与恢复 =====
+        content.addView(sectionLabel("备份与恢复"));
+        LinearLayout backup = card();
+        backup.addView(settingRow("导出备份", "把包裹、提醒和配置导出为 JSON 文件（换机迁移用）", R.drawable.ic_archive, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                host.exportBackup();
+            }
+        }));
+        backup.addView(divider());
+        backup.addView(settingRow("导入备份", "从 JSON 备份文件恢复（会覆盖当前数据）", R.drawable.ic_archive, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                new android.app.AlertDialog.Builder(activity)
+                        .setTitle("导入备份")
+                        .setMessage("导入会覆盖当前全部包裹、提醒与配置，确定继续？")
+                        .setPositiveButton("选择文件", new android.content.DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(android.content.DialogInterface d, int w) {
+                                host.importBackup();
+                            }
+                        })
+                        .setNegativeButton("取消", null)
+                        .show();
+            }
+        }));
+        content.addView(backup);
+
         // ===== 关于 =====
         content.addView(sectionLabel("关于"));
         LinearLayout about = card();
@@ -290,6 +336,10 @@ public class SettingsPage {
         if (!c.kdniaoId.isEmpty() && !c.kdniaoKey.isEmpty()) sb.append(" 快递鸟");
         if (c.wanxiangKey != null && !c.wanxiangKey.isEmpty()) sb.append(" 万象数据");
         if (c.publicEnabled) sb.append(" 快递100公共源");
+        String crash = a.lastCrashLog();
+        if (crash != null && !crash.isEmpty()) {
+            sb.append("\n\n最近崩溃日志：\n").append(crash.length() > 1200 ? crash.substring(0, 1200) + "…" : crash);
+        }
         new android.app.AlertDialog.Builder(activity)
                 .setTitle("同步诊断")
                 .setMessage(sb.toString())
@@ -310,9 +360,17 @@ public class SettingsPage {
         l2.setPadding(0, Ui.dpi(activity, 10), 0, 0);
         box.addView(l2);
         box.addView(customer);
-        new android.app.AlertDialog.Builder(activity)
+        final TextView testTip = Ui.text(activity, "", 11.5f, Ui.ink2(), false);
+        testTip.setPadding(0, Ui.dpi(activity, 8), 0, 0);
+        box.addView(testTip);
+        final TextView clear1 = Ui.text(activity, "清除已保存的密钥", 11.5f, Ui.seal(), false);
+        clear1.setPadding(0, Ui.dpi(activity, 6), 0, 0);
+        box.addView(clear1);
+        final android.app.AlertDialog[] h1 = new android.app.AlertDialog[1];
+        h1[0] = new android.app.AlertDialog.Builder(activity)
                 .setTitle("快递100 企业版")
                 .setView(box)
+                .setNeutralButton("测试连接", null)
                 .setPositiveButton("保存", new android.content.DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(android.content.DialogInterface d, int w) {
@@ -323,17 +381,55 @@ public class SettingsPage {
                         rebuild();
                     }
                 })
-                .setNeutralButton("清除", new android.content.DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(android.content.DialogInterface d, int w) {
-                        cfg.kuaidi100Key = "";
-                        cfg.kuaidi100Customer = "";
-                        QingYiApp.get().saveConfig(cfg);
-                        rebuild();
-                    }
-                })
                 .setNegativeButton("取消", null)
-                .show();
+                .create();
+        h1[0].show();
+        clear1.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                cfg.kuaidi100Key = "";
+                cfg.kuaidi100Customer = "";
+                QingYiApp.get().saveConfig(cfg);
+                h1[0].dismiss();
+                rebuild();
+            }
+        });
+        h1[0].getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                final String k = key.getText().toString().trim();
+                final String c = customer.getText().toString().trim();
+                if (k.isEmpty() || c.isEmpty()) {
+                    testTip.setText("请先填写授权 Key 和 Customer");
+                    testTip.setTextColor(Ui.seal());
+                    return;
+                }
+                testTip.setText("正在测试（查一个演示单号）…");
+                testTip.setTextColor(Ui.ink2());
+                final QingYiApp app = QingYiApp.get();
+                app.net.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        Config tmp = app.store.getConfig();
+                        String oldK = tmp.kuaidi100Key, oldC = tmp.kuaidi100Customer;
+                        tmp.kuaidi100Key = k;
+                        tmp.kuaidi100Customer = c;
+                        com.qingyi.express.core.TrackProviders.TrackResult r = com.qingyi.express.core.TrackProviders.trackOfficial(tmp, "73123456789012", "zhongtong", "");
+                        tmp.kuaidi100Key = oldK;
+                        tmp.kuaidi100Customer = oldC;
+                        final String msg = r.ok ? "连接正常（返回 " + r.events.size() + " 条轨迹）" : ("失败：" + r.error);
+                        final boolean ok = r.ok;
+                        activity.runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                testTip.setText(msg);
+                                testTip.setTextColor(ok ? Ui.jade() : Ui.seal());
+                            }
+                        });
+                    }
+                });
+            }
+        });
     }
 
     private void editWanxiang() {
@@ -345,9 +441,17 @@ public class SettingsPage {
         TextView tip = Ui.text(activity, "用于快递单号轨迹查询与手机尾号校验兜底（api.vsaa.cn），按次消耗万象积分。", 11, Ui.ink3(), false);
         tip.setPadding(0, Ui.dpi(activity, 8), 0, 0);
         box.addView(tip);
-        new android.app.AlertDialog.Builder(activity)
+        final TextView testTip = Ui.text(activity, "", 11.5f, Ui.ink2(), false);
+        testTip.setPadding(0, Ui.dpi(activity, 8), 0, 0);
+        box.addView(testTip);
+        final TextView clear2 = Ui.text(activity, "清除已保存的密钥", 11.5f, Ui.seal(), false);
+        clear2.setPadding(0, Ui.dpi(activity, 6), 0, 0);
+        box.addView(clear2);
+        final android.app.AlertDialog[] h2 = new android.app.AlertDialog[1];
+        h2[0] = new android.app.AlertDialog.Builder(activity)
                 .setTitle("万象数据 API")
                 .setView(box)
+                .setNeutralButton("测试连接", null)
                 .setPositiveButton("保存", new android.content.DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(android.content.DialogInterface d, int w) {
@@ -357,16 +461,51 @@ public class SettingsPage {
                         rebuild();
                     }
                 })
-                .setNeutralButton("清除", new android.content.DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(android.content.DialogInterface d, int w) {
-                        cfg.wanxiangKey = "";
-                        QingYiApp.get().saveConfig(cfg);
-                        rebuild();
-                    }
-                })
                 .setNegativeButton("取消", null)
-                .show();
+                .create();
+        h2[0].show();
+        clear2.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                cfg.wanxiangKey = "";
+                QingYiApp.get().saveConfig(cfg);
+                h2[0].dismiss();
+                rebuild();
+            }
+        });
+        h2[0].getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                final String k = key.getText().toString().trim();
+                if (k.isEmpty()) {
+                    testTip.setText("请先填写万象数据 API Key");
+                    testTip.setTextColor(Ui.seal());
+                    return;
+                }
+                testTip.setText("正在测试（查一个演示单号）…");
+                testTip.setTextColor(Ui.ink2());
+                final QingYiApp app = QingYiApp.get();
+                app.net.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        Config tmp = app.store.getConfig();
+                        String oldK = tmp.wanxiangKey;
+                        tmp.wanxiangKey = k;
+                        com.qingyi.express.core.TrackProviders.TrackResult r = com.qingyi.express.core.TrackProviders.trackWanxiang(tmp, "73123456789012", "zhongtong", "");
+                        tmp.wanxiangKey = oldK;
+                        final String msg = r.ok ? "连接正常（返回 " + r.events.size() + " 条轨迹）" : ("失败：" + r.error);
+                        final boolean ok = r.ok;
+                        activity.runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                testTip.setText(msg);
+                                testTip.setTextColor(ok ? Ui.jade() : Ui.seal());
+                            }
+                        });
+                    }
+                });
+            }
+        });
     }
 
     private void editKdniao() {
@@ -380,9 +519,17 @@ public class SettingsPage {
         l2.setPadding(0, Ui.dpi(activity, 10), 0, 0);
         box.addView(l2);
         box.addView(key);
-        new android.app.AlertDialog.Builder(activity)
+        final TextView testTip = Ui.text(activity, "", 11.5f, Ui.ink2(), false);
+        testTip.setPadding(0, Ui.dpi(activity, 8), 0, 0);
+        box.addView(testTip);
+        final TextView clear3 = Ui.text(activity, "清除已保存的密钥", 11.5f, Ui.seal(), false);
+        clear3.setPadding(0, Ui.dpi(activity, 6), 0, 0);
+        box.addView(clear3);
+        final android.app.AlertDialog[] h3 = new android.app.AlertDialog[1];
+        h3[0] = new android.app.AlertDialog.Builder(activity)
                 .setTitle("快递鸟")
                 .setView(box)
+                .setNeutralButton("测试连接", null)
                 .setPositiveButton("保存", new android.content.DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(android.content.DialogInterface d, int w) {
@@ -393,21 +540,63 @@ public class SettingsPage {
                         rebuild();
                     }
                 })
-                .setNeutralButton("清除", new android.content.DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(android.content.DialogInterface d, int w) {
-                        cfg.kdniaoId = "";
-                        cfg.kdniaoKey = "";
-                        QingYiApp.get().saveConfig(cfg);
-                        rebuild();
-                    }
-                })
                 .setNegativeButton("取消", null)
-                .show();
+                .create();
+        h3[0].show();
+        clear3.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                cfg.kdniaoId = "";
+                cfg.kdniaoKey = "";
+                QingYiApp.get().saveConfig(cfg);
+                h3[0].dismiss();
+                rebuild();
+            }
+        });
+        h3[0].getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                final String idv = id.getText().toString().trim();
+                final String kv = key.getText().toString().trim();
+                if (idv.isEmpty() || kv.isEmpty()) {
+                    testTip.setText("请先填写 EBusinessID 和 ApiKey");
+                    testTip.setTextColor(Ui.seal());
+                    return;
+                }
+                testTip.setText("正在测试（查一个演示单号）…");
+                testTip.setTextColor(Ui.ink2());
+                final QingYiApp app = QingYiApp.get();
+                app.net.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        Config tmp = app.store.getConfig();
+                        String oldI = tmp.kdniaoId, oldK = tmp.kdniaoKey;
+                        tmp.kdniaoId = idv;
+                        tmp.kdniaoKey = kv;
+                        com.qingyi.express.core.TrackProviders.TrackResult r = com.qingyi.express.core.TrackProviders.trackKdniao(tmp, "73123456789012", "zhongtong", "");
+                        tmp.kdniaoId = oldI;
+                        tmp.kdniaoKey = oldK;
+                        final String msg = r.ok ? "连接正常（返回 " + r.events.size() + " 条轨迹）" : ("失败：" + r.error);
+                        final boolean ok = r.ok;
+                        activity.runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                testTip.setText(msg);
+                                testTip.setTextColor(ok ? Ui.jade() : Ui.seal());
+                            }
+                        });
+                    }
+                });
+            }
+        });
     }
 
     private EditText field(String hint, String value) {
         EditText e = new EditText(activity);
+        e.setBackground(Ui.stroke(0xFFFFFFFF, 0xFFDDE2DA, 1, Ui.dp(activity, 10)));
+        e.setPadding(Ui.dpi(activity, 10), Ui.dpi(activity, 9), Ui.dpi(activity, 10), Ui.dpi(activity, 9));
+        e.setTextColor(0xFF16211C);
+        e.setHintTextColor(0xFF7C8A82);
         e.setHint(hint);
         e.setText(value);
         e.setSingleLine(true);

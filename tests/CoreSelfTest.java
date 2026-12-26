@@ -414,6 +414,28 @@ public final class CoreSelfTest {
             dupIn2.channel = "cainiao";
             store3.upsertFromChannel(dupIn2, "cainiao", "菜鸟账号");
             check(store3.alerts().size() <= alertBefore + 1, "store: alert dedupe within 24h");
+            // 备份导出/导入往返
+            String backup = store3.exportJson();
+            check(backup.contains("packages") && backup.contains("config"), "store: export contains packages+config");
+            Store store4 = new Store(new File(dir, "restored"));
+            store4.load();
+            int restored = store4.importJson(backup);
+            check(restored >= 2, "store: import restored count=" + restored);
+            check(store4.byNumber("YT1234567890123") != null, "store: import keeps package");
+            eq(store4.importJson("not json"), -1, "store: import invalid rejected");
+            // 批量写盘：beginBatch/endBatch 不丢失数据
+            Store store5 = new Store(new File(dir, "batch"));
+            store5.load();
+            store5.beginBatch();
+            PackageItem bp = new PackageItem();
+            bp.trackingNumber = "SF9999999999999";
+            bp.carrierName = "顺丰速运";
+            bp.status = Status.IN_TRANSIT;
+            store5.upsertFromChannel(bp, "cainiao", "菜鸟账号");
+            store5.endBatch();
+            Store store6 = new Store(new File(dir, "batch"));
+            store6.load();
+            check(store6.byNumber("SF9999999999999") != null, "store: batch persisted after endBatch");
             deleteDir(dir);
         } finally {
             Mtop.setGatewayOverrideForTest(null, null, 0);

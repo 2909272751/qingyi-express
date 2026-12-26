@@ -181,6 +181,12 @@ public class DetailPage {
         ctx.setPadding(0, Ui.dpi(activity, 8), 0, 0);
         ctx.setLineSpacing(0, 1.25f);
         card.addView(ctx);
+        String eta = QingYiApp.estimateEta(p);
+        if (!eta.isEmpty()) {
+            TextView et = Ui.text(activity, "⏱ " + eta + "（仅供参考）", 12, Ui.ink2(), false);
+            et.setPadding(0, Ui.dpi(activity, 6), 0, 0);
+            card.addView(et);
+        }
         if (latest != null) {
             TextView time = Ui.mono(activity, latest.time, 12, Ui.ink2(), false);
             time.setPadding(0, Ui.dpi(activity, 6), 0, 0);
@@ -329,6 +335,7 @@ public class DetailPage {
         info.addView(infoRow("添加时间", p.createdAt));
         if (!p.title.isEmpty()) info.addView(infoRow("商品", p.title));
         if (!p.remark.isEmpty()) info.addView(infoRow("备注", p.remark));
+        if (p.phoneTail != null && !p.phoneTail.isEmpty()) info.addView(infoRow("手机尾号", "****" + p.phoneTail));
         if (p.demo) info.addView(infoRow("提示", "演示数据，以 DEMO 开头的单号会生成本地模拟轨迹"));
         content.addView(info);
 
@@ -544,19 +551,52 @@ public class DetailPage {
     }
 
     private void editRemark(final PackageItem p) {
+        LinearLayout box = Ui.column(activity);
+        box.setPadding(Ui.dpi(activity, 20), Ui.dpi(activity, 8), Ui.dpi(activity, 20), 0);
+        box.addView(Ui.text(activity, "备注", 12, Ui.ink2(), false));
         final EditText input = new EditText(activity);
         input.setText(p.remark);
         input.setHint("给包裹起个名字，例如：给妈妈的礼物");
-        input.setSelection(input.getText().length());
+        input.setSingleLine(true);
+        input.setTextColor(0xFF16211C);
+        input.setHintTextColor(0xFF7C8A82);
+        input.setBackground(Ui.stroke(0xFFFFFFFF, 0xFFDDE2DA, 1, Ui.dp(activity, 10)));
+        input.setPadding(Ui.dpi(activity, 10), Ui.dpi(activity, 9), Ui.dpi(activity, 10), Ui.dpi(activity, 9));
+        box.addView(input, Ui.matchWrap());
+        TextView tl = Ui.text(activity, "手机号后 4 位（顺丰 / 中通等需要尾号校验的快递用）", 12, Ui.ink2(), false);
+        tl.setPadding(0, Ui.dpi(activity, 12), 0, 0);
+        box.addView(tl);
+        final EditText tail = new EditText(activity);
+        tail.setText(p.phoneTail);
+        tail.setHint("例如 1234");
+        tail.setSingleLine(true);
+        tail.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        tail.setTextColor(0xFF16211C);
+        tail.setHintTextColor(0xFF7C8A82);
+        tail.setBackground(Ui.stroke(0xFFFFFFFF, 0xFFDDE2DA, 1, Ui.dp(activity, 10)));
+        tail.setPadding(Ui.dpi(activity, 10), Ui.dpi(activity, 9), Ui.dpi(activity, 10), Ui.dpi(activity, 9));
+        box.addView(tail, Ui.matchWrap());
         new AlertDialog.Builder(activity)
-                .setTitle("备注")
-                .setView(input)
+                .setTitle("备注与手机尾号")
+                .setView(box)
                 .setPositiveButton("保存", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int w) {
-                        QingYiApp.get().store.updateMeta(p.id, null, null, input.getText().toString().trim(), null, null, null);
+                        String t = tail.getText().toString().replaceAll("\\D", "");
+                        if (t.length() > 4) t = t.substring(t.length() - 4);
+                        QingYiApp.get().store.updateMeta(p.id, null, null, input.getText().toString().trim(), t, null, null);
                         rebuild();
                         host.refreshHome();
+                        if (!t.isEmpty()) {
+                            // 填了尾号：立即按新尾号重查一次（顺丰等需要尾号校验）
+                            QingYiApp.get().refreshOne(QingYiApp.get().store.byId(p.id), new QingYiApp.Callback<PackageItem>() {
+                                @Override
+                                public void onDone(PackageItem result, String error) {
+                                    rebuild();
+                                    host.refreshHome();
+                                }
+                            });
+                        }
                     }
                 })
                 .setNegativeButton("取消", null)

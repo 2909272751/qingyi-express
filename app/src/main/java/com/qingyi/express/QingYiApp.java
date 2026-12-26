@@ -89,6 +89,71 @@ public final class QingYiApp extends Application {
         });
         createChannels();
         AlarmScheduler.schedule(this);
+        installCrashLogger();
+    }
+
+    private void installCrashLogger() {
+        final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
+            @Override
+            public void uncaughtException(Thread t, Throwable e) {
+                try {
+                    java.io.StringWriter sw = new java.io.StringWriter();
+                    e.printStackTrace(new java.io.PrintWriter(sw));
+                    String text = Store.nowIso() + " thread=" + t.getName() + "\n" + sw;
+                    File f = new File(getFilesDir(), "last_crash.txt");
+                    try (java.io.FileOutputStream out = new java.io.FileOutputStream(f)) {
+                        out.write(text.getBytes("UTF-8"));
+                    }
+                } catch (Throwable ignored) {
+                }
+                if (prev != null) prev.uncaughtException(t, e);
+            }
+        });
+    }
+
+    /**
+     * 预计送达（本地粗估）：仅在途/派送中包裹，按最新轨迹时间 + 经验时长估算，仅供参考。
+     * 有明确 ETA 字段时优先由数据源提供（当前数据源多不返回，故用启发式）。
+     */
+    public static String estimateEta(com.qingyi.express.core.Model.PackageItem p) {
+        if (p == null) return "";
+        if (p.status == com.qingyi.express.core.Model.Status.DELIVERED) return "";
+        if (p.status == com.qingyi.express.core.Model.Status.PENDING) return "";
+        com.qingyi.express.core.Model.TrackEvent latest = p.latestEvent();
+        long t = latest == null ? 0 : com.qingyi.express.core.StatusMapper.parseTime(latest.time);
+        if (t <= 0) t = com.qingyi.express.core.StatusMapper.parseTime(p.fetchedAt);
+        if (t <= 0) return "";
+        long add;
+        if (p.status == com.qingyi.express.core.Model.Status.OUT_FOR_DELIVERY) add = 6L * 3600_000L;
+        else if (p.status == com.qingyi.express.core.Model.Status.PICKUP) add = 0;
+        else add = 48L * 3600_000L;
+        long eta = t + add;
+        if (eta <= System.currentTimeMillis()) return "预计今日送达";
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        c.setTimeInMillis(eta);
+        int day = c.get(java.util.Calendar.DAY_OF_YEAR);
+        java.util.Calendar now = java.util.Calendar.getInstance();
+        int diff = day - now.get(java.util.Calendar.DAY_OF_YEAR);
+        if (diff <= 0) return "预计今日送达";
+        if (diff == 1) return "预计明日送达";
+        return "预计 " + (c.get(java.util.Calendar.MONTH) + 1) + "月" + c.get(java.util.Calendar.DAY_OF_MONTH) + "日送达";
+    }
+
+    /** 最近一次崩溃日志（如有），供设置页「同步诊断/反馈」查看 */
+    public String lastCrashLog() {
+        try {
+            File f = new File(getFilesDir(), "last_crash.txt");
+            if (!f.exists() || f.length() <= 0) return "";
+            byte[] b = new byte[(int) Math.min(f.length(), 8192)];
+            try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
+                int off = 0, n;
+                while (off < b.length && (n = in.read(b, off, b.length - off)) > 0) off += n;
+                return new String(b, 0, off, "UTF-8");
+            }
+        } catch (Throwable e) {
+            return "";
+        }
     }
 
     private void createChannels() {
@@ -118,7 +183,29 @@ public final class QingYiApp extends Application {
         }
     }
 
+    private volatile long lastNotifyAt;
+    private volatile boolean notifyPending;
+
     public void notifyDataChanged() {
+        long now = System.currentTimeMillis();
+        if (now - lastNotifyAt < 250) {
+            if (!notifyPending) {
+                notifyPending = true;
+                main.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        notifyPending = false;
+                        dispatchDataChanged();
+                    }
+                }, 260);
+            }
+            return;
+        }
+        lastNotifyAt = now;
+        dispatchDataChanged();
+    }
+
+    private void dispatchDataChanged() {
         final List<Runnable> copy;
         synchronized (listeners) {
             copy = new ArrayList<>(listeners);
@@ -309,8 +396,13 @@ public final class QingYiApp extends Application {
                 String label = cfg.cainiaoAccount.isEmpty() ? "我" : cfg.cainiaoAccount;
                 CainiaoClient.SyncResult res = CainiaoClient.syncAll(cfg.cainiaoCookie, label, true);
                 if (res.ok) {
-                    for (PackageItem p : res.packages) store.upsertFromCainiao(p);
-                    markCainiaoPickedUp(res);
+                    store.beginBatch();
+                    try {
+                        for (PackageItem p : res.packages) store.upsertFromCainiao(p);
+                        markCainiaoPickedUp(res);
+                    } finally {
+                        store.endBatch();
+                    }
                     enrichCainiaoGoodsAsync(cfg.cainiaoCookie, res.packages);
                     lastSyncExpired = false;
                     lastSyncOk = true;
@@ -333,6 +425,7 @@ public final class QingYiApp extends Application {
     private int applyFengchao(FengchaoClient.WaitPickResult res) {
         Config cfg = store.getConfig();
         int n = 0;
+        store.beginBatch();
         for (FengchaoClient.Pick pick : res.picks) {
             PackageItem p = new PackageItem();
             p.trackingNumber = pick.expressId.toUpperCase();
@@ -362,6 +455,7 @@ public final class QingYiApp extends Application {
             store.upsertFromChannel(p, "fengchao", "丰巢");
             n++;
         }
+        store.endBatch();
         return n;
     }
 
@@ -499,6 +593,7 @@ public final class QingYiApp extends Application {
         } catch (Exception ignored) {
         }
         int n = 0;
+        store.beginBatch();
         for (PackageItem p : fr.items) {
             String[] sc = codes.get(p.trackingNumber);
             if (sc != null) {
@@ -544,6 +639,7 @@ public final class QingYiApp extends Application {
             if (stillThere.contains(p.trackingNumber.toUpperCase())) continue;
             store.markPickedUp(p.trackingNumber, "包裹已取件");
         }
+        store.endBatch();
         return n;
     }
 
@@ -631,8 +727,13 @@ public final class QingYiApp extends Application {
                             String label = cfg.cainiaoAccount.isEmpty() ? "我" : cfg.cainiaoAccount;
                             CainiaoClient.SyncResult res = CainiaoClient.syncAll(cfg.cainiaoCookie, label, true);
                             if (res.ok) {
-                                for (PackageItem p : res.packages) store.upsertFromCainiao(p);
-                                markCainiaoPickedUp(res);
+                                store.beginBatch();
+                                try {
+                                    for (PackageItem p : res.packages) store.upsertFromCainiao(p);
+                                    markCainiaoPickedUp(res);
+                                } finally {
+                                    store.endBatch();
+                                }
                                 notifyDataChanged();
                                 enrichCainiaoGoodsAsync(cfg.cainiaoCookie, res.packages);
                                 o.ok = true;

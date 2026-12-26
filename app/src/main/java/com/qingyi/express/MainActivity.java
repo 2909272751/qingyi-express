@@ -249,6 +249,73 @@ public class MainActivity extends Activity implements HomePage.Host, DetailPage.
     }
 
 
+    private static final int REQ_EXPORT = 3101;
+    private static final int REQ_IMPORT = 3102;
+
+    @Override
+    public void exportBackup() {
+        try {
+            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("application/json");
+            i.putExtra(Intent.EXTRA_TITLE, "qingyi-backup-" + com.qingyi.express.core.Store.nowIso().substring(0, 10) + ".json");
+            startActivityForResult(i, REQ_EXPORT);
+        } catch (Throwable t) {
+            android.widget.Toast.makeText(this, "无法打开文件选择器", android.widget.Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    public void importBackup() {
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            startActivityForResult(i, REQ_IMPORT);
+        } catch (Throwable t) {
+            android.widget.Toast.makeText(this, "无法打开文件选择器", android.widget.Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        Uri uri = data.getData();
+        if (requestCode == REQ_EXPORT) {
+            try {
+                java.io.OutputStream os = getContentResolver().openOutputStream(uri);
+                if (os != null) {
+                    os.write(QingYiApp.get().store.exportJson().getBytes("UTF-8"));
+                    os.close();
+                }
+                android.widget.Toast.makeText(this, "备份已导出", android.widget.Toast.LENGTH_SHORT).show();
+            } catch (Throwable t) {
+                android.widget.Toast.makeText(this, "导出失败：" + t.getMessage(), android.widget.Toast.LENGTH_LONG).show();
+            }
+        } else if (requestCode == REQ_IMPORT) {
+            try {
+                java.io.InputStream is = getContentResolver().openInputStream(uri);
+                java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
+                is.close();
+                String text = new String(bos.toByteArray(), "UTF-8");
+                int count = QingYiApp.get().store.importJson(text);
+                if (count < 0) {
+                    android.widget.Toast.makeText(this, "不是有效的备份文件", android.widget.Toast.LENGTH_LONG).show();
+                } else {
+                    QingYiApp.get().notifyDataChanged();
+                    android.widget.Toast.makeText(this, "已恢复 " + count + " 件包裹", android.widget.Toast.LENGTH_SHORT).show();
+                    if (settingsPage != null) settingsPage.refresh();
+                }
+            } catch (Throwable t) {
+                android.widget.Toast.makeText(this, "导入失败：" + t.getMessage(), android.widget.Toast.LENGTH_LONG).show();
+            }
+        }
+    }
+
     @Override
     public void toggleTheme() {
         Ui.dark = !Ui.dark;

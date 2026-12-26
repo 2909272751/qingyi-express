@@ -154,6 +154,12 @@ public class ChannelsPage {
         }
         c1.addView(c1Btns);
         content.addView(c1);
+        if (taobao) c1.addView(logoutRow("退出登录", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                confirmLogout("cainiao");
+            }
+        }));
 
         // 2) 丰巢
         boolean fc = !cfg.fengchaoToken.isEmpty();
@@ -177,6 +183,12 @@ public class ChannelsPage {
         }
         c2.addView(fcBtns);
         content.addView(c2);
+        if (fc) c2.addView(logoutRow("退出登录", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                confirmLogout("fengchao");
+            }
+        }));
 
         // 3) 京东
         LinearLayout c4 = card();
@@ -200,6 +212,12 @@ public class ChannelsPage {
         }
         c4.addView(jdBtns);
         content.addView(c4);
+        if (jd) c4.addView(logoutRow("退出登录", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                confirmLogout("jd");
+            }
+        }));
 
         // 4) 拼多多
         LinearLayout c5 = card();
@@ -223,6 +241,12 @@ public class ChannelsPage {
         }
         c5.addView(pddBtns);
         content.addView(c5);
+        if (pdd) c5.addView(logoutRow("退出登录", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                confirmLogout("pdd");
+            }
+        }));
 
         // 6) 说明：其它渠道
         LinearLayout c6 = card();
@@ -298,6 +322,45 @@ public class ChannelsPage {
             QingYiApp.get().store.saveConfig(cfg);
         } catch (Throwable ignored) {
         }
+    }
+
+    private View logoutRow(String label, View.OnClickListener l) {
+        TextView tv = Ui.text(activity, label, 12, Ui.ink3(), false);
+        tv.setPadding(0, Ui.dpi(activity, 8), 0, 0);
+        tv.setOnClickListener(l);
+        return tv;
+    }
+
+    private void confirmLogout(final String channel) {
+        String name = "cainiao".equals(channel) ? "菜鸟 / 淘宝" : ("fengchao".equals(channel) ? "丰巢" : ("jd".equals(channel) ? "京东" : "拼多多"));
+        new AlertDialog.Builder(activity)
+                .setTitle("退出" + name + "登录？")
+                .setMessage("退出后不再自动同步该渠道，已入库的包裹仍保留在本机。")
+                .setPositiveButton("退出", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        Config cfg = QingYiApp.get().store.getConfig();
+                        if ("cainiao".equals(channel)) {
+                            cfg.cainiaoCookie = "";
+                            cfg.cainiaoAccount = "";
+                        } else if ("fengchao".equals(channel)) {
+                            cfg.fengchaoToken = "";
+                            cfg.fengchaoFlag = "";
+                            cfg.fengchaoUauth = "";
+                        } else if ("jd".equals(channel)) {
+                            cfg.jdCookie = "";
+                            cfg.jdEnabled = false;
+                        } else if ("pdd".equals(channel)) {
+                            cfg.pddCookie = "";
+                            cfg.pddAccount = "";
+                        }
+                        QingYiApp.get().store.saveConfig(cfg);
+                        Toast.makeText(activity, "已退出" + name, Toast.LENGTH_SHORT).show();
+                        rebuild();
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     private View hint(String text) {
