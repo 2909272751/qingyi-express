@@ -160,6 +160,32 @@ public class SettingsPage {
         }));
         content.addView(notify);
 
+        // ===== 后台与省电 =====
+        content.addView(sectionLabel("后台与省电"));
+        LinearLayout bg = card();
+        boolean ignoring = false;
+        try {
+            android.os.PowerManager pm = (android.os.PowerManager) activity.getSystemService(android.content.Context.POWER_SERVICE);
+            ignoring = pm != null && pm.isIgnoringBatteryOptimizations(activity.getPackageName());
+        } catch (Throwable ignored) {
+        }
+        bg.addView(settingRow("忽略电池优化", ignoring ? "已允许后台运行" : "未允许 · 系统可能在后台限制同步（点击设置）", R.drawable.ic_shield, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    Intent i = new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                    i.setData(Uri.parse("package:" + activity.getPackageName()));
+                    activity.startActivity(i);
+                } catch (Throwable t) {
+                    try {
+                        activity.startActivity(new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                    } catch (Throwable ignored2) {
+                    }
+                }
+            }
+        }));
+        content.addView(bg);
+
         // ===== 查询与刷新 =====
         content.addView(sectionLabel("查询与刷新"));
         LinearLayout pref = card();

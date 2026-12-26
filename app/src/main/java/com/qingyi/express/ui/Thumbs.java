@@ -42,6 +42,8 @@ public final class Thumbs {
     private static final ExecutorService POOL = Executors.newFixedThreadPool(3);
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final Set<String> INFLIGHT = Collections.synchronizedSet(new HashSet<String>());
+    /** 失败 URL 负缓存（5 分钟内不重试，省流量/省电） */
+    private static final Map<String, Long> FAILED = Collections.synchronizedMap(new LinkedHashMap<String, Long>());
     /** 同一 URL 的等待者：加载完成后统一回填，避免同一张图被多个 ImageView 重复下载 */
     private static final Map<String, java.util.List<Object[]>> WAITERS = Collections.synchronizedMap(new LinkedHashMap<String, java.util.List<Object[]>>());
     private static final long DISK_MAX_BYTES = 24L * 1024 * 1024;
@@ -158,6 +160,12 @@ public final class Thumbs {
         }
         iv.setVisibility(ImageView.GONE);
         placeholder.setVisibility(TextView.VISIBLE);
+        Long failAt = FAILED.get(url);
+        if (failAt != null && System.currentTimeMillis() - failAt < 5L * 60_000L) {
+            iv.setVisibility(ImageView.GONE);
+            placeholder.setVisibility(TextView.VISIBLE);
+            return;
+        }
         final Context ctx = iv.getContext().getApplicationContext();
         final File df = diskFile(ctx, url);
         if (!INFLIGHT.add(url)) {
@@ -182,7 +190,18 @@ public final class Thumbs {
                         if (bmp == null && df.exists()) df.delete(); // 损坏文件删掉重下
                     }
                     if (bmp == null) bmp = fetch(url, df);
-                    if (bmp != null) CACHE.put(url, bmp);
+                    if (bmp != null) {
+                        CACHE.put(url, bmp);
+                        FAILED.remove(url);
+                    } else {
+                        FAILED.put(url, System.currentTimeMillis());
+                        if (FAILED.size() > 120) {
+                            synchronized (FAILED) {
+                                java.util.Iterator<Map.Entry<String, Long>> it = FAILED.entrySet().iterator();
+                                if (it.hasNext()) { it.next(); it.remove(); }
+                            }
+                        }
+                    }
                 } finally {
                     INFLIGHT.remove(url);
                 }

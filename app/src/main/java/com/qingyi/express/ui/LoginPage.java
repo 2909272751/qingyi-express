@@ -344,7 +344,12 @@ public class LoginPage {
                 cfg.cainiaoAccount = label;
                 cfg.cainiaoEnabled = true;
                 app.store.saveConfig(cfg);
-                for (PackageItem p : res.packages) app.store.upsertFromCainiao(p);
+                app.store.beginBatch();
+                try {
+                    for (PackageItem p : res.packages) app.store.upsertFromCainiao(p);
+                } finally {
+                    app.store.endBatch();
+                }
                 app.notifyDataChanged();
                 syncedOnce = true;
                 final int count = res.packages.size();

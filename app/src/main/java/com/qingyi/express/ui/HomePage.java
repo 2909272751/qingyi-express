@@ -405,6 +405,7 @@ public class HomePage {
         if (setup != null) content.addView(setup);
 
         // 搜索筛选：按单号 / 商品名 / 驿站 / 快递公司过滤（输入框有内容时生效）
+        final int totalBeforeFilter = all.size();
         String q = query == null ? "" : query.trim().toLowerCase();
         if (!q.isEmpty()) {
             List<PackageItem> filtered = new ArrayList<>();
@@ -424,6 +425,7 @@ public class HomePage {
         // ---- 统计筛选（紧凑 chip 行，不再占 4 个大卡片） ----
         int pickup = 0, transit = 0, delivered = 0, exception = 0;
         for (PackageItem p : all) {
+            if (p.archived) continue;
             if (p.status == Status.PICKUP) pickup++;
             else if (p.status == Status.DELIVERED) delivered++;
             else if (p.status == Status.EXCEPTION || p.status == Status.RETURNED) exception++;
@@ -467,8 +469,8 @@ public class HomePage {
         if (!title.isEmpty()) content.addView(sectionTitle(title));
 
         if (list.isEmpty() && !showPickupGroup) {
-            if (!q.isEmpty() && !all.isEmpty()) content.addView(emptyView(false, "没有匹配「" + q + "」的包裹"));
-            else content.addView(emptyView(all.isEmpty()));
+            if (!q.isEmpty() && totalBeforeFilter > 0) content.addView(emptyView(false, "没有匹配「" + q + "」的包裹"));
+            else content.addView(emptyView(totalBeforeFilter == 0));
         } else {
             for (PackageItem p : list) content.addView(packageRow(p));
         }

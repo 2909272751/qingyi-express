@@ -49,6 +49,7 @@ public final class QingYiApp extends Application {
     public ExecutorService io;
     public ExecutorService net;
     public Handler main;
+    private ExecutorService syncPool;
     private volatile boolean syncing;
     private volatile long lastSyncAt;
     private volatile String lastSyncMessage = "";
@@ -64,6 +65,14 @@ public final class QingYiApp extends Application {
 
     public static QingYiApp get() {
         return instance;
+    }
+
+    /** 共享同步线程池（最多 4 线程，懒加载）：避免每次同步/轨迹刷新都新建线程池 */
+    private synchronized ExecutorService syncPool() {
+        if (syncPool == null) {
+            syncPool = Executors.newFixedThreadPool(4);
+        }
+        return syncPool;
     }
 
     @Override
@@ -129,12 +138,21 @@ public final class QingYiApp extends Application {
         else if (p.status == com.qingyi.express.core.Model.Status.PICKUP) add = 0;
         else add = 48L * 3600_000L;
         long eta = t + add;
-        if (eta <= System.currentTimeMillis()) return "预计今日送达";
+        long nowMs = System.currentTimeMillis();
+        if (eta <= nowMs) return "预计今日送达";
         java.util.Calendar c = java.util.Calendar.getInstance();
         c.setTimeInMillis(eta);
-        int day = c.get(java.util.Calendar.DAY_OF_YEAR);
+        c.set(java.util.Calendar.HOUR_OF_DAY, 0);
+        c.set(java.util.Calendar.MINUTE, 0);
+        c.set(java.util.Calendar.SECOND, 0);
+        c.set(java.util.Calendar.MILLISECOND, 0);
         java.util.Calendar now = java.util.Calendar.getInstance();
-        int diff = day - now.get(java.util.Calendar.DAY_OF_YEAR);
+        now.setTimeInMillis(nowMs);
+        now.set(java.util.Calendar.HOUR_OF_DAY, 0);
+        now.set(java.util.Calendar.MINUTE, 0);
+        now.set(java.util.Calendar.SECOND, 0);
+        now.set(java.util.Calendar.MILLISECOND, 0);
+        int diff = (int) Math.round((c.getTimeInMillis() - now.getTimeInMillis()) / 86400_000.0);
         if (diff <= 0) return "预计今日送达";
         if (diff == 1) return "预计明日送达";
         return "预计 " + (c.get(java.util.Calendar.MONTH) + 1) + "月" + c.get(java.util.Calendar.DAY_OF_MONTH) + "日送达";
@@ -185,24 +203,32 @@ public final class QingYiApp extends Application {
 
     private volatile long lastNotifyAt;
     private volatile boolean notifyPending;
+    private final Runnable notifyFlush = new Runnable() {
+        @Override
+        public void run() {
+            notifyPending = false;
+            lastNotifyAt = System.currentTimeMillis();
+            dispatchDataChanged();
+        }
+    };
 
+    /**
+     * 通知界面数据变化：250ms 内多次调用合并为一次，但保证**最后一次一定会在 250ms 内派发**
+     * （旧实现丢弃尾部调用，会出现"数据已变、界面还是旧的，等下一次事件才刷新"的问题）。
+     */
     public void notifyDataChanged() {
         long now = System.currentTimeMillis();
-        if (now - lastNotifyAt < 250) {
-            if (!notifyPending) {
-                notifyPending = true;
-                main.postDelayed(new Runnable() {
-                    @Override
-                    public void run() {
-                        notifyPending = false;
-                        dispatchDataChanged();
-                    }
-                }, 260);
-            }
+        if (now - lastNotifyAt >= 250) {
+            main.removeCallbacks(notifyFlush);
+            notifyPending = false;
+            lastNotifyAt = now;
+            dispatchDataChanged();
             return;
         }
-        lastNotifyAt = now;
-        dispatchDataChanged();
+        if (!notifyPending) {
+            notifyPending = true;
+            main.postDelayed(notifyFlush, 260);
+        }
     }
 
     private void dispatchDataChanged() {
@@ -368,6 +394,8 @@ public final class QingYiApp extends Application {
      */
     private void markCainiaoPickedUp(CainiaoClient.SyncResult res) {
         if (res == null || !res.ok) return;
+        // 列表分页不完整时，未出现的包裹可能只是没拉到，不能据此判"已取走"
+        if (!res.listComplete) return;
         java.util.Set<String> inList = new java.util.HashSet<>();
         for (String n : res.seenInList) inList.add(n.toUpperCase());
         java.util.Set<String> pending = new java.util.HashSet<>();
@@ -378,6 +406,9 @@ public final class QingYiApp extends Application {
             if (p.status != Status.PICKUP) continue;
             String num = p.trackingNumber.toUpperCase();
             if (inList.contains(num) || pending.contains(num)) continue;
+            // 驿站接口失败时无法判断"驿站里是否还在"：只处理菜鸟列表接口本身给出终态的情况，
+            // 列表里没出现的驿站直投件保持原状，避免把待取件误标成已取走
+            if (!res.pdsOk) continue;
             store.markPickedUp(p.trackingNumber, "包裹已取件");
         }
     }
@@ -426,6 +457,7 @@ public final class QingYiApp extends Application {
         Config cfg = store.getConfig();
         int n = 0;
         store.beginBatch();
+        try {
         for (FengchaoClient.Pick pick : res.picks) {
             PackageItem p = new PackageItem();
             p.trackingNumber = pick.expressId.toUpperCase();
@@ -455,7 +487,9 @@ public final class QingYiApp extends Application {
             store.upsertFromChannel(p, "fengchao", "丰巢");
             n++;
         }
-        store.endBatch();
+        } finally {
+            store.endBatch();
+        }
         return n;
     }
 
@@ -586,14 +620,17 @@ public final class QingYiApp extends Application {
             }
             return fr.expired ? -2 : -1;
         }
-        // 驿站取件码（可选增强）
+        // 驿站取件码（可选增强）：接口失败时不能据此判断"驿站里已没有该件"
         Map<String, String[]> codes = new LinkedHashMap<>();
+        boolean stationOk = false;
         try {
             codes = PddClient.fetchStationCodes(cfg.pddCookie);
+            stationOk = true;
         } catch (Exception ignored) {
         }
         int n = 0;
         store.beginBatch();
+        try {
         for (PackageItem p : fr.items) {
             String[] sc = codes.get(p.trackingNumber);
             if (sc != null) {
@@ -630,16 +667,21 @@ public final class QingYiApp extends Application {
             n++;
         }
         // 已取件检测：之前在驿站待取、这次既不在订单列表也不在驿站待取列表里的拼多多包裹 → 已取走
-        java.util.Set<String> stillThere = new java.util.HashSet<>();
-        for (PackageItem p : fr.items) stillThere.add(p.trackingNumber.toUpperCase());
-        for (String k : codes.keySet()) stillThere.add(k.toUpperCase());
-        for (PackageItem p : store.visiblePackages()) {
-            if (!"pdd".equals(p.channel)) continue;
-            if (p.status != Status.PICKUP) continue;
-            if (stillThere.contains(p.trackingNumber.toUpperCase())) continue;
-            store.markPickedUp(p.trackingNumber, "包裹已取件");
+        // 仅在订单列表完整（fr.ok）且驿站接口成功时判断，避免接口抖动导致误标
+        if (stationOk) {
+            java.util.Set<String> stillThere = new java.util.HashSet<>();
+            for (PackageItem p : fr.items) stillThere.add(p.trackingNumber.toUpperCase());
+            for (String k : codes.keySet()) stillThere.add(k.toUpperCase());
+            for (PackageItem p : store.visiblePackages()) {
+                if (!"pdd".equals(p.channel)) continue;
+                if (p.status != Status.PICKUP) continue;
+                if (stillThere.contains(p.trackingNumber.toUpperCase())) continue;
+                store.markPickedUp(p.trackingNumber, "包裹已取件");
+            }
         }
-        store.endBatch();
+        } finally {
+            store.endBatch();
+        }
         return n;
     }
 
@@ -715,8 +757,8 @@ public final class QingYiApp extends Application {
                 final StringBuilder progress = new StringBuilder();
                 if (showProgress) Notifier.syncProgress(QingYiApp.this, "正在同步…", true);
 
-                // 多源并发：每个渠道一个线程，同时开跑
-                ExecutorService pool = Executors.newFixedThreadPool(4);
+                // 多源并发：每个渠道一个线程，同时开跑（复用共享线程池，避免每次同步新建/销毁线程耗电）
+                ExecutorService pool = syncPool();
                 List<java.util.concurrent.Future<ChannelOutcome>> futures = new ArrayList<>();
                 if (hasCainiao) {
                     futures.add(pool.submit(() -> {
@@ -816,7 +858,6 @@ public final class QingYiApp extends Application {
                     } catch (Exception ignored) {
                     }
                 }
-                pool.shutdown();
 
                 if (msg.length() == 0 && !errors.isEmpty()) msg.append(errors.get(0));
                 lastSyncExpired = expiredAny;
@@ -890,9 +931,19 @@ public final class QingYiApp extends Application {
             toRefresh.add(p);
         }
         if (toRefresh.isEmpty()) return;
+        // 省电：每轮最多刷新 12 件，超出留到下一轮（避免一次同步几十个公共源请求）
+        if (toRefresh.size() > 12) {
+            java.util.Collections.sort(toRefresh, new java.util.Comparator<PackageItem>() {
+                @Override
+                public int compare(PackageItem a, PackageItem b) {
+                    return (a.fetchedAt == null ? "" : a.fetchedAt).compareTo(b.fetchedAt == null ? "" : b.fetchedAt);
+                }
+            });
+            toRefresh.subList(12, toRefresh.size()).clear();
+        }
         long t0 = System.currentTimeMillis();
         int refreshed = 0, failed = 0;
-        ExecutorService trackPool = Executors.newFixedThreadPool(Math.min(6, toRefresh.size()));
+        ExecutorService trackPool = syncPool();
         List<java.util.concurrent.Future<Boolean>> tf = new ArrayList<>();
         for (final PackageItem p : toRefresh) {
             tf.add(trackPool.submit(() -> {
@@ -905,7 +956,6 @@ public final class QingYiApp extends Application {
                 }
             }));
         }
-        trackPool.shutdown();
         for (java.util.concurrent.Future<Boolean> f : tf) {
             try {
                 if (f.get()) refreshed++;
@@ -1048,12 +1098,19 @@ public final class QingYiApp extends Application {
         });
     }
 
+    private volatile String lastSchedKey = "";
+
     public void saveConfig(final Config c) {
         io.execute(new Runnable() {
             @Override
             public void run() {
                 store.saveConfig(c);
-                AlarmScheduler.schedule(QingYiApp.this);
+                // 只有刷新开关/间隔变了才重排定时任务，其他配置保存不重置计时（省电、避免频繁唤醒）
+                String key = c.autoRefreshEnabled + "|" + c.autoRefreshMinutes;
+                if (!key.equals(lastSchedKey)) {
+                    lastSchedKey = key;
+                    AlarmScheduler.reschedule(QingYiApp.this);
+                }
                 notifyDataChanged();
             }
         });

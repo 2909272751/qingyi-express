@@ -69,12 +69,13 @@ public final class TrackAggregator {
         for (int ci = 0; ci < tryCount; ci++) {
             String code = candidates.get(ci).carrierCode;
             lastCarrier = code;
-            List<TrackResult> results = new ArrayList<>();
-            if (official) results.add(TrackProviders.trackOfficial(cfg, num, code, phone));
-            if (kdniao) results.add(TrackProviders.trackKdniao(cfg, num, code, phone));
-            if (wanxiang) results.add(TrackProviders.trackWanxiang(cfg, num, code, phone));
-            if (cfg.publicEnabled) results.add(TrackProviders.trackPublic(num, code, phone));
-            for (TrackResult r : results) {
+            // 按优先级顺序逐个尝试，命中轨迹即停（不再把后面所有源都请求一遍，省流量省电）
+            for (int pi = 0; pi < 4; pi++) {
+                TrackResult r;
+                if (pi == 0) { if (!official) continue; r = TrackProviders.trackOfficial(cfg, num, code, phone); }
+                else if (pi == 1) { if (!kdniao) continue; r = TrackProviders.trackKdniao(cfg, num, code, phone); }
+                else if (pi == 2) { if (!wanxiang) continue; r = TrackProviders.trackWanxiang(cfg, num, code, phone); }
+                else { if (!cfg.publicEnabled) continue; r = TrackProviders.trackPublic(num, code, phone); }
                 if (r.ok) {
                     Aggregated agg = finalize(num, r, code);
                     if (!agg.events.isEmpty()) return agg;

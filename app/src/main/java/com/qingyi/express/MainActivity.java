@@ -113,7 +113,7 @@ public class MainActivity extends Activity implements HomePage.Host, DetailPage.
         com.qingyi.express.core.Model.Config cfg = app.store.getConfig();
         boolean anyChannel = !cfg.cainiaoCookie.isEmpty() || !cfg.fengchaoToken.isEmpty()
                 || !cfg.pddCookie.isEmpty();
-        long staleMs = 30 * 1000L; // 回到前台 30 秒以上就自动并发同步一次（多个源同时跑，通常 1~2 秒完成）
+        long staleMs = 120 * 1000L; // 回到前台超过 2 分钟才自动同步（避免频繁切前台反复拉接口耗电）
         if (anyChannel && !app.isSyncing() && (app.lastSyncAt() == 0 || System.currentTimeMillis() - app.lastSyncAt() > staleMs)) {
             app.syncAll(null);
         }

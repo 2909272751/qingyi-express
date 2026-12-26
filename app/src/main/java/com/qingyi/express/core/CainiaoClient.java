@@ -45,6 +45,8 @@ public final class CainiaoClient {
         public Map<String, StationInfo> stations = new LinkedHashMap<>();
         public List<String> seenInList = new ArrayList<>();      // 本次列表接口里出现的全部单号（含已签收）
         public List<String> stationPending = new ArrayList<>();   // 本次驿站列表里仍待取的包裹单号
+        public boolean pdsOk;          // 驿站接口本次是否成功返回（失败时不能据此判断"已取走"）
+        public boolean listComplete;   // 列表分页是否完整拉取
         public String accountLabel = "";
     }
 
@@ -63,6 +65,7 @@ public final class CainiaoClient {
         final String[] listError = {""};
         final boolean[] listExpired = {false};
         final Map<String, StationInfo> stationsBox = new LinkedHashMap<>();
+        final boolean[] stationsOk = {false};
         Thread pdsThread = null;
         if (withCodes) {
             // PDS 用独立的 Cookie 副本，避免与列表线程并发更新 _m_h5_tk 互相干扰
@@ -71,13 +74,18 @@ public final class CainiaoClient {
                 @Override
                 public void run() {
                     try {
-                        stationsBox.putAll(fetchStations(pdsJar));
+                        Map<String, StationInfo> st = fetchStations(pdsJar);
+                        if (st != null) {
+                            stationsBox.putAll(st);
+                            stationsOk[0] = true;
+                        }
                     } catch (Exception ignored) {
                     }
                 }
             }, "cainiao-pds");
             pdsThread.start();
         }
+        boolean listComplete = false;
         try {
             int page = 1;
             int totalPage = 1;
@@ -102,8 +110,10 @@ public final class CainiaoClient {
                 }
                 if (totalPage <= 0) totalPage = 1;
                 page++;
+                if (page > Math.min(totalPage, 10)) listComplete = totalPage <= 10;
                 if (page <= Math.min(totalPage, 10)) sleep(150);
             }
+            if (page > totalPage) listComplete = totalPage <= 10;
         } finally {
             if (pdsThread != null) {
                 try {
@@ -119,6 +129,8 @@ public final class CainiaoClient {
         }
         out.total = rawPackages.size();
         out.stations = stationsBox;
+        out.pdsOk = stationsOk[0];
+        out.listComplete = listComplete;
 
         // 3) 整形
         java.util.Set<String> seen = new java.util.LinkedHashSet<>();
@@ -272,6 +284,7 @@ public final class CainiaoClient {
         return it;
     }
 
+    /** 拉取驿站/取件码；接口失败（非空结果）返回 null，避免调用方把失败误当"没有待取件" */
     private static Map<String, StationInfo> fetchStations(Mtop.CookieJar jar) {
         Map<String, StationInfo> out = new LinkedHashMap<>();
         int page = 1;
@@ -283,7 +296,10 @@ public final class CainiaoClient {
             payload.put("needTemporality", Boolean.FALSE);
             payload.put("needDynInfo", "{'needFindTemporality':true,'needAppointment':true}");
             Mtop.Result r = Mtop.call(jar, API_PDS, payload, Mtop.HOST_H5, "2.7.4", Mtop.REFERER_H5);
-            if (!r.success) break;
+            if (!r.success) {
+                if (page == 1) return null; // 首页就失败：视为本次驿站接口不可用
+                break;
+            }
             Map<String, Object> data = Json.map(r.json, "data");
             Map<String, Object> inner = data.get("data") instanceof Map ? Json.obj(data.get("data")) : data;
             List<Object> pkgs = Json.list(inner, "packages");

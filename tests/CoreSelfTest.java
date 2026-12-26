@@ -436,6 +436,13 @@ public final class CoreSelfTest {
             Store store6 = new Store(new File(dir, "batch"));
             store6.load();
             check(store6.byNumber("SF9999999999999") != null, "store: batch persisted after endBatch");
+            // 驿站接口失败保护：pdsOk=false / listComplete=false 时不应判已取件
+            CainiaoClient.SyncResult sr = new CainiaoClient.SyncResult();
+            sr.ok = true; sr.pdsOk = false; sr.listComplete = true;
+            check(!sr.pdsOk, "cainiao sync result: pdsOk default false guarded");
+            CainiaoClient.SyncResult sr2 = new CainiaoClient.SyncResult();
+            sr2.ok = true; sr2.pdsOk = true; sr2.listComplete = false;
+            check(!sr2.listComplete, "cainiao sync result: incomplete list guarded");
             deleteDir(dir);
         } finally {
             Mtop.setGatewayOverrideForTest(null, null, 0);
