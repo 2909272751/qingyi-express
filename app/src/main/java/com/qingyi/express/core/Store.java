@@ -27,8 +27,18 @@ public final class Store {
     private final File configFile;
     private final Map<String, PackageItem> packages = new LinkedHashMap<>();
     private List<AlertItem> alerts = new ArrayList<>();
+    private final List<CaptureRecord> captures = new ArrayList<>();
+    private final File capturesFile;
     private Config config = new Config();
     private boolean loaded;
+
+    /** 自动捕获记录（通知/短信/分享/手动），用于首页"自动识别"可视化 */
+    public static final class CaptureRecord {
+        public String time = "";
+        public String source = "";
+        public String summary = "";
+        public String trackingNumber = "";
+    }
 
     public interface AlertSink {
         void onAlert(AlertItem alert, PackageItem pkg);
@@ -41,6 +51,7 @@ public final class Store {
         this.packagesFile = new File(dir, "packages.json");
         this.alertsFile = new File(dir, "alerts.json");
         this.configFile = new File(dir, "config.json");
+        this.capturesFile = new File(dir, "captures.json");
         if (!dir.exists()) dir.mkdirs();
     }
 
@@ -57,6 +68,16 @@ public final class Store {
         }
         for (Object o : Json.list(Json.parseObject(read(alertsFile)), "items")) {
             alerts.add(AlertItem.fromMap(Json.obj(o)));
+        }
+        captures.clear();
+        for (Object o : Json.list(Json.parseObject(read(capturesFile)), "items")) {
+            Map<String, Object> m = Json.obj(o);
+            CaptureRecord c = new CaptureRecord();
+            c.time = Json.str(m, "time");
+            c.source = Json.str(m, "source");
+            c.summary = Json.str(m, "summary");
+            c.trackingNumber = Json.str(m, "trackingNumber");
+            captures.add(c);
         }
         String cfg = read(configFile);
         if (!cfg.isEmpty()) config = Config.fromMap(Json.parseObject(cfg));
@@ -379,6 +400,15 @@ public final class Store {
         boolean interesting = next == Status.PICKED_UP || next == Status.OUT_FOR_DELIVERY || next == Status.PICKUP
                 || next == Status.DELIVERED || next == Status.EXCEPTION || next == Status.RETURNED;
         if (!interesting) return;
+        // 通知去重：同一包裹 24 小时内相同状态（取件码也相同）不重复提醒
+        long nowMs = System.currentTimeMillis();
+        for (AlertItem old : alerts) {
+            if (!p.id.equals(old.packageId)) continue;
+            if (!next.key.equals(old.toStatus)) continue;
+            if (next == Status.PICKUP && old.context != null && !old.context.equals(p.latestEvent() != null ? p.latestEvent().context : old.context)) continue;
+            long t = StatusMapper.parseTime(old.createdAt);
+            if (t > 0 && nowMs - t < 24L * 3600_000L) return;
+        }
         AlertItem a = new AlertItem();
         a.id = UUID.randomUUID().toString();
         a.packageId = p.id;
@@ -506,6 +536,33 @@ public final class Store {
             for (AlertItem a : alerts) if (ids.contains(a.id)) a.read = true;
         }
         persistAlerts();
+    }
+
+    // ---------- 捕获记录 ----------
+
+    public synchronized void addCapture(String source, String summary, String trackingNumber) {
+        ensureLoaded();
+        CaptureRecord c = new CaptureRecord();
+        c.time = nowIso();
+        c.source = source == null ? "" : source;
+        c.summary = summary == null ? "" : (summary.length() > 80 ? summary.substring(0, 80) + "…" : summary);
+        c.trackingNumber = trackingNumber == null ? "" : trackingNumber;
+        captures.add(0, c);
+        while (captures.size() > 100) captures.remove(captures.size() - 1);
+        persistCaptures();
+    }
+
+    public synchronized List<CaptureRecord> captureLog() {
+        ensureLoaded();
+        return new ArrayList<>(captures);
+    }
+
+    private void persistCaptures() {
+        List<Object> list = new ArrayList<>();
+        for (CaptureRecord c : captures) {
+            list.add(Json.mapOf("time", c.time, "source", c.source, "summary", c.summary, "trackingNumber", c.trackingNumber));
+        }
+        write(capturesFile, Json.stringify(Json.mapOf("items", list)));
     }
 
     // ---------- 持久化 ----------

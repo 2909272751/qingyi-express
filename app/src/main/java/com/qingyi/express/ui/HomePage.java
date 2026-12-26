@@ -1,10 +1,15 @@
 package com.qingyi.express.ui;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.animation.ObjectAnimator;
+import android.animation.ValueAnimator;
 import android.graphics.Typeface;
+import android.view.MotionEvent;
+import android.view.animation.LinearInterpolator;
 import android.net.Uri;
 import android.os.Build;
 import android.text.Editable;
@@ -50,6 +55,10 @@ public class HomePage {
     private final LinearLayout content;
     private int filter = 3; // 0 在途 1 待取件 2 已签收 3 全部（默认）
     private final EditText search;
+    private TextView subView;
+    private android.widget.ImageView syncIconView;
+    private ObjectAnimator syncAnim;
+    private float pullDownY = -1f;
 
     public HomePage(Activity activity, Host host) {
         this.activity = activity;
@@ -69,10 +78,31 @@ public class HomePage {
         top.addView(logo, llp);
         LinearLayout brandCol = Ui.column(activity);
         TextView brand = Ui.text(activity, "轻驿", 21, Ui.ink(), true);
-        TextView sub = Ui.text(activity, "快递聚合 · 自动识别", 11.5f, Ui.ink3(), false);
+        subView = Ui.text(activity, "快递聚合 · 自动识别", 11.5f, Ui.ink3(), false);
         brandCol.addView(brand);
-        brandCol.addView(sub);
+        brandCol.addView(subView);
         top.addView(brandCol, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        // 刷新按钮：同步中转圈，平时点击立即同步
+        FrameLayout refreshBox = new FrameLayout(activity);
+        refreshBox.setPadding(Ui.dpi(activity, 8), Ui.dpi(activity, 8), Ui.dpi(activity, 8), Ui.dpi(activity, 8));
+        refreshBox.setBackground(Ui.rippleRound(0x00000000, Ui.dp(activity, 12)));
+        syncIconView = new android.widget.ImageView(activity);
+        syncIconView.setImageResource(R.drawable.ic_refresh);
+        refreshBox.addView(syncIconView, new FrameLayout.LayoutParams(Ui.dpi(activity, 21), Ui.dpi(activity, 21)));
+        refreshBox.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                triggerSync();
+            }
+        });
+        refreshBox.setContentDescription("刷新同步");
+        top.addView(refreshBox);
+        top.addView(iconButton(R.drawable.ic_truck, "渠道", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                host.openChannels();
+            }
+        }));
         top.addView(iconButton(R.drawable.ic_bell, "提醒", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -90,6 +120,29 @@ public class HomePage {
         scroll = new ScrollView(activity);
         scroll.setFillViewport(true);
         scroll.setVerticalScrollBarEnabled(false);
+        // 下拉刷新：在顶部继续下拉超过阈值即触发一次同步
+        scroll.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, MotionEvent ev) {
+                if (ev.getAction() == MotionEvent.ACTION_DOWN) {
+                    pullDownY = ev.getY();
+                } else if (ev.getAction() == MotionEvent.ACTION_MOVE) {
+                    if (pullDownY >= 0 && scroll.getScrollY() == 0) {
+                        float dy = ev.getY() - pullDownY;
+                        if (dy > Ui.dpi(activity, 90)) {
+                            pullDownY = -1f;
+                            if (!QingYiApp.get().isSyncing()) {
+                                Toast.makeText(activity, "正在同步…", Toast.LENGTH_SHORT).show();
+                                triggerSync();
+                            }
+                        }
+                    }
+                } else if (ev.getAction() == MotionEvent.ACTION_UP || ev.getAction() == MotionEvent.ACTION_CANCEL) {
+                    pullDownY = -1f;
+                }
+                return false;
+            }
+        });
         content = Ui.column(activity);
         content.setPadding(Ui.dpi(activity, 14), 0, Ui.dpi(activity, 14), Ui.dpi(activity, 24));
         scroll.addView(content, new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -116,17 +169,6 @@ public class HomePage {
             }
         });
         bottom.addView(search, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        TextView paste = Ui.text(activity, "粘贴", 12.5f, Ui.jade(), true);
-        paste.setGravity(Gravity.CENTER);
-        paste.setPadding(Ui.dpi(activity, 10), Ui.dpi(activity, 8), Ui.dpi(activity, 10), Ui.dpi(activity, 8));
-        paste.setBackground(Ui.rippleRound(Ui.jadeSoft(), Ui.dp(activity, 12)));
-        paste.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                pasteFromClipboard();
-            }
-        });
-        bottom.addView(paste);
         TextView go = Ui.text(activity, "查询", 12.5f, 0xFFFFFFFF, true);
         go.setGravity(Gravity.CENTER);
         go.setPadding(Ui.dpi(activity, 12), Ui.dpi(activity, 8), Ui.dpi(activity, 12), Ui.dpi(activity, 8));
@@ -141,7 +183,115 @@ public class HomePage {
         col.addView(bottom);
 
         root.addView(col);
+        // 悬浮 "+" 按钮：打开补录面板（粘贴单号 / 粘贴短信文本 / 从剪贴板识别）
+        FrameLayout addBox = new FrameLayout(activity);
+        addBox.setBackground(Ui.rippleRound(Ui.jade(), Ui.dp(activity, 28)));
+        addBox.setElevation(Ui.dp(activity, 4));
+        addBox.addView(Icons.view(activity, R.drawable.ic_plus, 0xFFFFFFFF, 24), new FrameLayout.LayoutParams(Ui.dpi(activity, 24), Ui.dpi(activity, 24), Gravity.CENTER));
+        FrameLayout.LayoutParams addLp = new FrameLayout.LayoutParams(Ui.dpi(activity, 52), Ui.dpi(activity, 52));
+        addLp.gravity = Gravity.BOTTOM | Gravity.END;
+        addLp.rightMargin = Ui.dpi(activity, 18);
+        addLp.bottomMargin = Ui.dpi(activity, 72);
+        addBox.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showAddPanel();
+            }
+        });
+        addBox.setContentDescription("添加包裹");
+        root.addView(addBox, addLp);
         rebuild();
+    }
+
+    /** 自动识别捕获记录：看看通知/短信里都抓到了什么 */
+    private void showCaptureLog() {
+        java.util.List<com.qingyi.express.core.Store.CaptureRecord> log = QingYiApp.get().store.captureLog();
+        if (log.isEmpty()) {
+            Toast.makeText(activity, "还没有捕获记录", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        int n = Math.min(log.size(), 20);
+        for (int i = 0; i < n; i++) {
+            com.qingyi.express.core.Store.CaptureRecord c = log.get(i);
+            sb.append(c.time).append("  [").append(c.source).append("]\n").append(c.summary).append("\n\n");
+        }
+        new AlertDialog.Builder(activity)
+                .setTitle("自动识别记录（最近 " + n + " 条）")
+                .setMessage(sb.toString().trim())
+                .setPositiveButton("知道了", null)
+                .show();
+    }
+
+    /** 触发同步：菜鸟未登录或已过期时引导登录，否则后台并发同步 */
+    private void triggerSync() {
+        QingYiApp app = QingYiApp.get();
+        if (app.isSyncing()) return;
+        Config cfg = app.store.getConfig();
+        if (app.lastSyncExpired() || (cfg.cainiaoCookie.isEmpty() && cfg.fengchaoToken.isEmpty() && (cfg.pddCookie == null || cfg.pddCookie.isEmpty()))) {
+            host.showLoginSheet();
+            return;
+        }
+        app.syncAll(null);
+    }
+
+    /** 补录面板：粘贴单号 / 粘贴短信文本 / 从剪贴板识别 */
+    private void showAddPanel() {
+        LinearLayout box = Ui.column(activity);
+        box.setPadding(Ui.dpi(activity, 20), Ui.dpi(activity, 10), Ui.dpi(activity, 20), 0);
+        final EditText input = new EditText(activity);
+        input.setHint("粘贴快递单号或整段短信文本");
+        input.setHintTextColor(Ui.ink3());
+        input.setTextColor(Ui.ink());
+        input.setTextSize(13.5f);
+        input.setMinLines(2);
+        input.setBackground(Ui.stroke(Ui.surface2(), Ui.line(), 1, Ui.dp(activity, 10)));
+        input.setPadding(Ui.dpi(activity, 10), Ui.dpi(activity, 9), Ui.dpi(activity, 10), Ui.dpi(activity, 9));
+        box.addView(input, Ui.matchWrap());
+        final TextView tip = Ui.text(activity, "支持单个单号，也支持整段物流短信（自动提取单号/取件码/驿站）", 11.5f, Ui.ink3(), false);
+        tip.setPadding(0, Ui.dpi(activity, 8), 0, 0);
+        box.addView(tip);
+        final AlertDialog[] holder = new AlertDialog[1];
+        holder[0] = new AlertDialog.Builder(activity)
+                .setTitle("添加包裹")
+                .setView(box)
+                .setPositiveButton("识别并添加", null)
+                .setNeutralButton("从剪贴板粘贴", null)
+                .setNegativeButton("取消", null)
+                .create();
+        holder[0].show();
+        holder[0].getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    ClipboardManager cm = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+                    CharSequence t = cm == null ? null : cm.getText();
+                    if (t != null && t.length() > 0) {
+                        input.setText(t.toString());
+                        input.setSelection(input.getText().length());
+                    } else {
+                        tip.setText("剪贴板是空的，请先复制快递单号或短信");
+                        tip.setTextColor(Ui.seal());
+                    }
+                } catch (Throwable e) {
+                    tip.setText("无法读取剪贴板，请手动输入");
+                    tip.setTextColor(Ui.seal());
+                }
+            }
+        });
+        holder[0].getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String text = input.getText().toString().trim();
+                if (text.isEmpty()) {
+                    tip.setText("请输入或粘贴内容");
+                    tip.setTextColor(Ui.seal());
+                    return;
+                }
+                holder[0].dismiss();
+                submitText(text);
+            }
+        });
     }
 
     public View getView() {
@@ -182,8 +332,12 @@ public class HomePage {
     private void submitManual() {
         String text = search.getText().toString().trim();
         if (text.isEmpty()) return;
-        final QingYiApp app = QingYiApp.get();
         search.setText("");
+        submitText(text);
+    }
+
+    private void submitText(String text) {
+        final QingYiApp app = QingYiApp.get();
         Toast.makeText(activity, "正在识别…", Toast.LENGTH_SHORT).show();
         app.addFromText(text, "", new QingYiApp.Callback<List<PackageItem>>() {
             @Override
@@ -203,69 +357,26 @@ public class HomePage {
         Config cfg = app.store.getConfig();
         List<PackageItem> all = app.store.visiblePackages();
         content.removeAllViews();
-
-        // ---- 自动捕获状态卡 ----
-        content.addView(buildCaptureCard(app, cfg));
-
-        // ---- 同步按钮行 ----
-        LinearLayout syncRow = Ui.row(activity);
-        syncRow.setPadding(0, Ui.dpi(activity, 10), 0, Ui.dpi(activity, 4));
         final boolean syncing = app.isSyncing();
-        String syncText = syncing ? "正在同步…" : (app.lastSyncAt() == 0 ? "同步菜鸟账号" : "同步菜鸟 · " + relativeShort(app.lastSyncAt()));
-        if (!app.lastSyncMessage().isEmpty() && !syncing) syncText = "再次同步";
-        TextView syncBtn = Ui.text(activity, syncing ? "正在同步…" : (app.lastSyncExpired() ? "登录已过期 · 重新登录" : syncText), 12.5f, Ui.jade(), true);
-        syncBtn.setGravity(Gravity.CENTER);
-        syncBtn.setPadding(Ui.dpi(activity, 12), Ui.dpi(activity, 8), Ui.dpi(activity, 12), Ui.dpi(activity, 8));
-        syncBtn.setBackground(Ui.rippleRound(Ui.jadeSoft(), Ui.dp(activity, 12)));
-        syncBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                if (QingYiApp.get().lastSyncExpired() || QingYiApp.get().store.getConfig().cainiaoCookie.isEmpty()) {
-                    host.showLoginSheet();
-                    return;
-                }
-                Toast.makeText(activity, "开始同步…", Toast.LENGTH_SHORT).show();
-                QingYiApp.get().syncAll(new QingYiApp.Callback<String>() {
-                    @Override
-                    public void onDone(String result, String error) {
-                        Toast.makeText(activity, result == null ? (error == null ? "同步完成" : error) : result, Toast.LENGTH_SHORT).show();
-                    }
-                });
-            }
-        });
-        syncRow.addView(syncBtn);
-        TextView more = Ui.text(activity, "更多渠道", 12.5f, Ui.ink2(), true);
-        more.setGravity(Gravity.CENTER);
-        more.setPadding(Ui.dpi(activity, 10), Ui.dpi(activity, 8), Ui.dpi(activity, 10), Ui.dpi(activity, 8));
-        more.setBackground(Ui.rippleRound(Ui.surface(), Ui.dp(activity, 12)));
-        more.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                host.openChannels();
-            }
-        });
-        LinearLayout.LayoutParams mlp = Ui.wrapWrap();
-        mlp.leftMargin = Ui.dpi(activity, 6);
-        syncRow.addView(more, mlp);
-        if (!app.lastSyncMessage().isEmpty() && !syncing) {
-            TextView msg = Ui.text(activity, app.lastSyncMessage(), 11.5f, app.lastSyncOk() ? Ui.ink3() : Ui.seal(), false);
-            msg.setPadding(Ui.dpi(activity, 10), 0, 0, 0);
-            msg.setMaxLines(1);
-            msg.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            syncRow.addView(msg, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        } else {
-            syncRow.addView(new View(activity), Ui.lp(0, 1, 1));
-        }
-        content.addView(syncRow);
-        // ---- 同步耗时（每个渠道分别花了多久） ----
-        if (!app.lastSyncTiming().isEmpty() && !syncing) {
-            TextView timing = Ui.text(activity, "耗时：" + app.lastSyncTiming(), 11f, Ui.ink3(), false);
-            timing.setPadding(Ui.dpi(activity, 2), 0, 0, Ui.dpi(activity, 2));
-            timing.setMaxLines(2);
-            content.addView(timing);
-        }
 
-        // ---- 统计 ----
+        // ---- 顶部副标题：同步状态一目了然 ----
+        if (syncing) {
+            subView.setText("正在同步…");
+        } else if (app.lastSyncAt() > 0) {
+            String s = "更新于 " + relativeShort(app.lastSyncAt());
+            if (!app.lastSyncOk() && !app.lastSyncMessage().isEmpty()) s = "同步失败 · 点右上角重试";
+            subView.setText(s);
+        } else {
+            subView.setText("快递聚合 · 自动识别");
+        }
+        subView.setTextColor(syncing ? Ui.jade() : (!app.lastSyncOk() && app.lastSyncAt() > 0 ? Ui.seal() : Ui.ink3()));
+        startSyncAnim(syncing);
+
+        // ---- 配置引导：只在有未完成项时显示一行，全部完成后自动收起 ----
+        View setup = buildCaptureCard(app, cfg);
+        if (setup != null) content.addView(setup);
+
+        // ---- 统计筛选（紧凑 chip 行，不再占 4 个大卡片） ----
         int pickup = 0, transit = 0, delivered = 0, exception = 0;
         for (PackageItem p : all) {
             if (p.status == Status.PICKUP) pickup++;
@@ -273,13 +384,13 @@ public class HomePage {
             else if (p.status == Status.EXCEPTION || p.status == Status.RETURNED) exception++;
             else if (p.status != Status.UNKNOWN) transit++;
         }
-        LinearLayout stats = Ui.row(activity);
-        stats.setPadding(0, Ui.dpi(activity, 8), 0, Ui.dpi(activity, 4));
-        stats.addView(statCard("待取件", pickup, pickup > 0 ? Ui.seal() : Ui.ink(), 1), Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        stats.addView(statCard("在途", transit, Ui.ink(), 0), Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        stats.addView(statCard("已签收", delivered, Ui.ink(), 2), Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        stats.addView(statCard("异常", exception, exception > 0 ? Ui.seal() : Ui.ink(), 3), Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        content.addView(stats);
+        LinearLayout chips = Ui.row(activity);
+        chips.setPadding(0, Ui.dpi(activity, 8), 0, Ui.dpi(activity, 2));
+        chips.addView(filterChip("待取件 " + pickup, 1, pickup > 0 ? Ui.seal() : Ui.ink2()), Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        chips.addView(filterChip("在途 " + transit, 0, Ui.ink2()), Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        chips.addView(filterChip("已签收 " + delivered, 2, Ui.ink2()), Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        if (exception > 0) chips.addView(filterChip("异常 " + exception, 3, Ui.seal()), Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        content.addView(chips);
 
         // ---- 待取件分组（按驿站汇总）：全部/在途/待取件视图下都置顶展示 ----
         List<PackageItem> pickups = new ArrayList<>();
@@ -313,65 +424,112 @@ public class HomePage {
         } else {
             for (PackageItem p : list) content.addView(packageRow(p));
         }
+        // 捕获记录入口（有自动捕获时显示一行小字）
+        if (app.captureCount() > 0) {
+            TextView cap = Ui.text(activity, "自动识别：通知/短信已捕获 " + app.captureCount() + " 条 · 点击查看", 11.5f, Ui.ink3(), false);
+            cap.setGravity(Gravity.CENTER);
+            cap.setPadding(0, Ui.dpi(activity, 14), 0, 0);
+            cap.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    showCaptureLog();
+                }
+            });
+            content.addView(cap);
+        }
     }
 
-    private View buildCaptureCard(QingYiApp app, Config cfg) {
-        LinearLayout card = Ui.column(activity);
-        card.setBackground(Ui.round(Ui.surface(), Ui.dp(activity, 18)));
-        card.setPadding(Ui.dpi(activity, 14), Ui.dpi(activity, 12), Ui.dpi(activity, 14), Ui.dpi(activity, 12));
+    private void startSyncAnim(boolean syncing) {
+        if (syncIconView == null) return;
+        if (syncing) {
+            syncIconView.setColorFilter(Ui.jade());
+            if (syncAnim == null) {
+                syncAnim = ObjectAnimator.ofFloat(syncIconView, "rotation", 0f, 360f);
+                syncAnim.setDuration(900);
+                syncAnim.setRepeatCount(ValueAnimator.INFINITE);
+                syncAnim.setInterpolator(new LinearInterpolator());
+            }
+            if (!syncAnim.isStarted()) syncAnim.start();
+        } else {
+            if (syncAnim != null) {
+                syncAnim.cancel();
+                syncAnim = null;
+            }
+            syncIconView.setRotation(0f);
+            syncIconView.setColorFilter(Ui.ink2());
+        }
+    }
 
+    private View filterChip(String label, final int f, int color) {
+        boolean active = filter == f;
+        TextView tv = Ui.text(activity, label, 12f, active ? Ui.jade() : color, active);
+        tv.setGravity(Gravity.CENTER);
+        tv.setPadding(Ui.dpi(activity, 4), Ui.dpi(activity, 7), Ui.dpi(activity, 4), Ui.dpi(activity, 7));
+        tv.setBackground(Ui.rippleRound(active ? Ui.jadeSoft() : Ui.surface(), Ui.dp(activity, 10)));
+        tv.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setFilter(filter == f ? 3 : f);
+            }
+        });
+        return tv;
+    }
+
+    /** 配置引导卡：三项全部完成时返回 null（自动收起），否则只显示缺的那一项 */
+    private View buildCaptureCard(QingYiApp app, Config cfg) {
         boolean notifOn = MainActivity.isNotificationListenerEnabled(activity);
         boolean loggedIn = !cfg.cainiaoCookie.isEmpty();
         boolean smsPerm = MainActivity.hasSmsPermission(activity);
-        int ready = (notifOn ? 1 : 0) + (loggedIn ? 1 : 0);
-        LinearLayout head = Ui.row(activity);
-        head.addView(Icons.view(activity, R.drawable.ic_qr, Ui.jade(), 16));
-        TextView t = Ui.text(activity, ready == 2 ? "自动识别已开启" : (ready == 1 ? "自动识别已开启 1/2" : "开启自动识别，无需输入单号"), 13.5f, Ui.ink(), true);
-        t.setPadding(Ui.dpi(activity, 6), 0, 0, 0);
-        head.addView(t, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        if (ready < 2) {
-            TextView act = Ui.text(activity, "去开启", 12.5f, Ui.jade(), true);
-            act.setPadding(Ui.dpi(activity, 8), Ui.dpi(activity, 5), Ui.dpi(activity, 8), Ui.dpi(activity, 5));
-            act.setBackground(Ui.rippleRound(Ui.jadeSoft(), Ui.dp(activity, 10)));
-            act.setOnClickListener(new View.OnClickListener() {
+        if (loggedIn && notifOn && smsPerm) return null;
+
+        String text;
+        String action;
+        View.OnClickListener click;
+        if (!loggedIn) {
+            text = "用手机号 + 短信登录菜鸟账号，自动同步名下全部包裹";
+            action = "去登录";
+            click = new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    if (!loggedIn) host.showLoginSheet();
-                    else MainActivity.openNotificationAccess(activity);
+                    host.showLoginSheet();
                 }
-            });
-            head.addView(act);
+            };
+        } else if (!notifOn) {
+            text = "开启通知使用权，自动识别购物 App 的物流通知";
+            action = "去开启";
+            click = new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    MainActivity.openNotificationAccess(activity);
+                }
+            };
+        } else {
+            text = "授予短信权限，自动识别快递短信里的单号与取件码";
+            action = "去开启";
+            click = new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    MainActivity.requestSmsPermission(activity);
+                }
+            };
         }
-        card.addView(head);
-
-        LinearLayout steps = Ui.row(activity);
-        steps.setPadding(0, Ui.dpi(activity, 10), 0, 0);
-        steps.addView(stepChip("① 登录菜鸟/淘宝", loggedIn, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                host.showLoginSheet();
-            }
-        }), Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        steps.addView(stepChip("② 通知使用权", notifOn, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                MainActivity.openNotificationAccess(activity);
-            }
-        }), Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        steps.addView(stepChip("③ 短信权限", smsPerm, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                if (MainActivity.hasSmsPermission(activity)) MainActivity.openAppSettings(activity);
-                else MainActivity.requestSmsPermission(activity);
-            }
-        }), Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        card.addView(steps);
-
-        TextView hint = Ui.text(activity, loggedIn
-                ? "菜鸟账号会按手机号自动拉取名下全部包裹与取件码；淘宝/京东/拼多多/抖音等通知与快递短信也会自动识别入库。"
-                : "用手机号 + 短信验证码登录菜鸟账号后，自动按手机号同步名下全部包裹和取件码（无需输入单号）；再开启通知使用权与短信权限，购物 App 的物流通知会自动入库。", 11.5f, Ui.ink2(), false);
-        hint.setPadding(0, Ui.dpi(activity, 8), 0, 0);
-        card.addView(hint);
+        LinearLayout card = Ui.row(activity);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setBackground(Ui.round(Ui.jadeSoft(), Ui.dp(activity, 14)));
+        card.setPadding(Ui.dpi(activity, 12), Ui.dpi(activity, 9), Ui.dpi(activity, 10), Ui.dpi(activity, 9));
+        LinearLayout.LayoutParams clp = Ui.matchWrap();
+        clp.topMargin = Ui.dpi(activity, 6);
+        card.setLayoutParams(clp);
+        card.addView(Icons.view(activity, R.drawable.ic_qr, Ui.jade(), 16));
+        TextView t = Ui.text(activity, text, 12, Ui.ink2(), false);
+        t.setPadding(Ui.dpi(activity, 8), 0, Ui.dpi(activity, 6), 0);
+        t.setLineSpacing(0, 1.15f);
+        card.addView(t, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView act = Ui.text(activity, action, 12, Ui.jade(), true);
+        act.setPadding(Ui.dpi(activity, 10), Ui.dpi(activity, 5), Ui.dpi(activity, 10), Ui.dpi(activity, 5));
+        act.setBackground(Ui.rippleRound(Ui.surface(), Ui.dp(activity, 10)));
+        act.setOnClickListener(click);
+        card.addView(act);
         return card;
     }
 
@@ -616,12 +774,12 @@ public class HomePage {
         TextView t = Ui.text(activity, noPackages ? "还没有包裹" : "这个分类下没有包裹", 15, Ui.ink(), true);
         t.setPadding(0, Ui.dpi(activity, 14), 0, 0);
         box.addView(t);
-        TextView h = Ui.text(activity, noPackages ? "登录菜鸟/淘宝账号后会自动同步名下全部包裹；也可以开启通知使用权与短信权限，让购物 App 的物流通知自动入库。" : "切换上方分类查看其它包裹。", 12.5f, Ui.ink2(), false);
+        TextView h = Ui.text(activity, noPackages ? "登录后自动同步名下包裹，或让通知/短信自动识别入库" : "切换上方分类查看其它包裹。", 12.5f, Ui.ink2(), false);
         h.setGravity(Gravity.CENTER);
         h.setPadding(0, Ui.dpi(activity, 6), 0, 0);
         box.addView(h);
         if (noPackages) {
-            TextView login = Ui.text(activity, "登录菜鸟账号", 13, 0xFFFFFFFF, true);
+            TextView login = Ui.text(activity, "登录菜鸟 / 淘宝（手机号 + 短信）", 13, 0xFFFFFFFF, true);
             login.setGravity(Gravity.CENTER);
             login.setPadding(Ui.dpi(activity, 18), Ui.dpi(activity, 10), Ui.dpi(activity, 18), Ui.dpi(activity, 10));
             login.setBackground(Ui.rippleRound(Ui.jade(), Ui.dp(activity, 12)));
@@ -662,7 +820,12 @@ public class HomePage {
     }
 
     private String relativeShort(long ts) {
+        return relativeShortStatic(ts);
+    }
+
+    public static String relativeShortStatic(long ts) {
         long diff = System.currentTimeMillis() - ts;
+        if (diff < 0) diff = 0;
         if (diff < 60_000) return "刚刚";
         if (diff < 3600_000) return (diff / 60_000) + " 分钟前";
         if (diff < 86400_000) return (diff / 3600_000) + " 小时前";

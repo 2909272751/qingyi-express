@@ -386,6 +386,34 @@ public final class CoreSelfTest {
             store.upsertFromChannel(stale, "pdd", "拼多多");
             eq(store.byNumber("773123456789012").status, Status.DELIVERED, "store: delivered protected from stale pickup");
             eq(store.byNumber("773123456789012").pickupCode, "", "store: stale pickup code not restored");
+            // 捕获记录：addCapture + captureLog 持久化
+            store.addCapture("短信", "【菜鸟驿站】您的包裹已到站，取件码 3-2-1001", "773123456789012");
+            eq(store.captureLog().size(), 1, "store: capture log recorded");
+            Store store3 = new Store(dir);
+            store3.load();
+            eq(store3.captureLog().size(), 1, "store: capture log reloaded");
+            eq(store3.captureLog().get(0).source, "短信", "store: capture log source");
+            // 通知去重：同一包裹 24h 内相同状态不重复提醒
+            int alertBefore = store3.alerts().size();
+            PackageItem dupIn = new PackageItem();
+            dupIn.trackingNumber = "YT1234567890123";
+            dupIn.carrierCode = "yuantong";
+            dupIn.carrierName = "圆通速递";
+            dupIn.status = Status.PICKUP;
+            dupIn.pickupCode = "5-1-2038";
+            dupIn.fromCainiao = true;
+            dupIn.channel = "cainiao";
+            store3.upsertFromChannel(dupIn, "cainiao", "菜鸟账号");
+            PackageItem dupIn2 = new PackageItem();
+            dupIn2.trackingNumber = "YT1234567890123";
+            dupIn2.carrierCode = "yuantong";
+            dupIn2.carrierName = "圆通速递";
+            dupIn2.status = Status.PICKUP;
+            dupIn2.pickupCode = "5-1-2038";
+            dupIn2.fromCainiao = true;
+            dupIn2.channel = "cainiao";
+            store3.upsertFromChannel(dupIn2, "cainiao", "菜鸟账号");
+            check(store3.alerts().size() <= alertBefore + 1, "store: alert dedupe within 24h");
             deleteDir(dir);
         } finally {
             Mtop.setGatewayOverrideForTest(null, null, 0);

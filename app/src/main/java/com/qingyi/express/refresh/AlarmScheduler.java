@@ -32,6 +32,14 @@ public final class AlarmScheduler {
         am.cancel(pi);
         if (!cfg.autoRefreshEnabled) return;
         long intervalMs = Math.max(10, cfg.autoRefreshMinutes) * 60_000L;
+        // 省电：低电量且未充电时降频（间隔 ×3）
+        try {
+            android.os.BatteryManager bm = (android.os.BatteryManager) ctx.getSystemService(Context.BATTERY_SERVICE);
+            int pct = bm == null ? 100 : bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY);
+            boolean charging = bm != null && bm.isCharging();
+            if (!charging && pct <= 25) intervalMs = intervalMs * 3;
+        } catch (Throwable ignored) {
+        }
         long triggerAt = System.currentTimeMillis() + intervalMs;
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {

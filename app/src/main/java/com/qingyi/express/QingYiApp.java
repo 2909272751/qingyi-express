@@ -54,6 +54,8 @@ public final class QingYiApp extends Application {
     private volatile String lastSyncMessage = "";
     private volatile boolean lastSyncOk;
     private volatile boolean lastSyncExpired;
+    private volatile String syncState = "idle"; // idle / syncing / done / partial
+    private volatile String lastSyncError = "";
     private final List<Runnable> listeners = new ArrayList<>();
 
     public interface ChangeListener {
@@ -145,6 +147,15 @@ public final class QingYiApp extends Application {
 
     public boolean lastSyncExpired() {
         return lastSyncExpired;
+    }
+
+    /** 同步状态机：idle / syncing / done / partial（有渠道失败） */
+    public String syncState() {
+        return syncState;
+    }
+
+    public String lastSyncError() {
+        return lastSyncError;
     }
 
     public long lastSyncAt() {
@@ -536,6 +547,18 @@ public final class QingYiApp extends Application {
         return n;
     }
 
+    /**
+     * 京东同步：京东订单列表接口带 h5st 动态签名，纯 HTTP 无法自算，
+     * 需要 WebView 打开 order.jd.com 提取（渠道页「立即同步京东」按钮触发）。
+     * 这里仅做登录态检查，返回 -2 表示需在渠道页 WebView 同步。
+     */
+    public int syncJdNow() {
+        Config cfg = store.getConfig();
+        if (cfg.jdCookie == null || cfg.jdCookie.isEmpty()) return -1;
+        lastSyncError = "京东订单需在渠道页通过内置浏览器提取（带动态签名）";
+        return -2;
+    }
+
     /** 拼多多扫码登录成功后：保存 Cookie 并立即同步 */
     public void pddFinishLogin(final String cookie, final ChannelLoginCallback cb) {
         net.execute(new Runnable() {
@@ -581,6 +604,8 @@ public final class QingYiApp extends Application {
             return;
         }
         syncing = true;
+        syncState = "syncing";
+        lastSyncError = "";
         notifyDataChanged();
         net.execute(new Runnable() {
             @Override
@@ -589,6 +614,10 @@ public final class QingYiApp extends Application {
                 final boolean hasCainiao = cfg.cainiaoEnabled && !cfg.cainiaoCookie.isEmpty();
                 final boolean hasFengchao = cfg.fengchaoToken != null && !cfg.fengchaoToken.isEmpty();
                 final boolean hasPdd = cfg.pddCookie != null && !cfg.pddCookie.isEmpty();
+                // 后台/定时同步时显示渠道级进度通知（前台静默，避免打扰）
+                final boolean showProgress = !isAppForeground() && cfg.notifyEnabled;
+                final StringBuilder progress = new StringBuilder();
+                if (showProgress) Notifier.syncProgress(QingYiApp.this, "正在同步…", true);
 
                 // 多源并发：每个渠道一个线程，同时开跑
                 ExecutorService pool = Executors.newFixedThreadPool(4);
@@ -608,6 +637,7 @@ public final class QingYiApp extends Application {
                                 enrichCainiaoGoodsAsync(cfg.cainiaoCookie, res.packages);
                                 o.ok = true;
                                 o.message = "菜鸟 " + res.packages.size() + " 件";
+                                if (showProgress) Notifier.syncProgress(QingYiApp.this, progressText(progress, "菜鸟 ✓ " + res.packages.size() + " 件"), true);
                             } else {
                                 o.expired = res.expired;
                                 o.message = res.error;
@@ -630,6 +660,7 @@ public final class QingYiApp extends Application {
                                 notifyDataChanged();
                                 o.ok = true;
                                 o.message = "丰巢 " + n + " 件在柜";
+                                if (showProgress) Notifier.syncProgress(QingYiApp.this, progressText(progress, "丰巢 ✓ " + n + " 件"), true);
                             }
                         } catch (Exception ignored) {
                         }
@@ -648,6 +679,7 @@ public final class QingYiApp extends Application {
                                 notifyDataChanged();
                                 o.ok = true;
                                 o.message = "拼多多 " + n + " 条";
+                                if (showProgress) Notifier.syncProgress(QingYiApp.this, progressText(progress, "拼多多 ✓ " + n + " 条"), true);
                             }
                         } catch (Exception ignored) {
                         }
@@ -688,10 +720,14 @@ public final class QingYiApp extends Application {
                 if (msg.length() == 0 && !errors.isEmpty()) msg.append(errors.get(0));
                 lastSyncExpired = expiredAny;
                 lastSyncOk = okAny;
+                lastSyncError = errors.isEmpty() ? "" : errors.get(0);
                 lastSyncMessage = msg.length() == 0 ? "没有可同步的账号或包裹" : msg.toString();
                 lastSyncTiming = timing.length() == 0 ? "" : timing.toString();
+                syncState = !errors.isEmpty() ? (okAny ? "partial" : "done") : "done";
+                if (!errors.isEmpty() && !okAny) syncState = "partial";
                 markSynced();
                 syncing = false;
+                if (showProgress) Notifier.cancelSync(QingYiApp.this);
                 notifyDataChanged();
                 final String out = lastSyncMessage;
                 final boolean okFinal = okAny;
@@ -714,15 +750,42 @@ public final class QingYiApp extends Application {
         });
     }
 
+    private static String progressText(StringBuilder sb, String line) {
+        if (sb.length() > 0) sb.append(" · ");
+        sb.append(line);
+        return sb.toString();
+    }
+
+    /** App 是否在前台（Activity 可见） */
+    private boolean isAppForeground() {
+        try {
+            android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+            if (am == null) return true;
+            java.util.List<android.app.ActivityManager.RunningAppProcessInfo> procs = am.getRunningAppProcesses();
+            if (procs == null) return true;
+            for (android.app.ActivityManager.RunningAppProcessInfo pi : procs) {
+                if (pi.processName.equals(getPackageName())) {
+                    return pi.importance == android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return true;
+    }
+
     /** 并发刷新在途包裹轨迹（最多 6 路），完成后把耗时追加到 lastSyncTiming 并刷新界面 */
     private void refreshTransitTracks(final Config cfg) {
         List<PackageItem> all = store.allPackages();
         final List<PackageItem> toRefresh = new ArrayList<>();
+        long nowMs = System.currentTimeMillis();
         for (PackageItem p : all) {
             if (p.hidden || p.demo || p.archived) continue;
             if (p.status == Status.DELIVERED || p.status == Status.RETURNED) continue;
             // 菜鸟已给完整状态的待取件，不必再逐个查公共源（省请求）
             if (p.fromCainiao && p.status == Status.PICKUP) continue;
+            // 增量刷新：10 分钟内刚查过的在途包裹不重复查（省请求、避免风控）
+            long fetched = com.qingyi.express.core.StatusMapper.parseTime(p.fetchedAt);
+            if (fetched > 0 && nowMs - fetched < 10L * 60_000L && !p.events.isEmpty()) continue;
             toRefresh.add(p);
         }
         if (toRefresh.isEmpty()) return;
@@ -782,6 +845,7 @@ public final class QingYiApp extends Application {
         String title = TextParser.defaultTitle(parsed);
         PackageItem p = store.upsertFromCapture(parsed, rawText, sourceLabel, accountLabel, title);
         if (p == null) return "";
+        store.addCapture(sourceLabel, rawText, p.trackingNumber);
         notifyDataChanged();
         // 有新单号且尚未有轨迹时，后台补查一次轨迹
         if (hasNumber && (p.events.isEmpty() || p.status == Status.PENDING)) {
@@ -799,6 +863,15 @@ public final class QingYiApp extends Application {
             });
         }
         return p.trackingNumber + "|" + p.status.key;
+    }
+
+    /** 自动捕获记录条数（首页展示"自动识别已捕获 N 条"） */
+    public int captureCount() {
+        try {
+            return store.captureLog().size();
+        } catch (Throwable e) {
+            return 0;
+        }
     }
 
     public void captureFromTextAsync(final String rawText, final String sourceLabel, final String accountLabel) {

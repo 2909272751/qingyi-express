@@ -223,6 +223,21 @@ public class SettingsPage {
         kHint.setLineSpacing(0, 1.25f);
         content.addView(kHint);
 
+        // ===== 同步诊断 =====
+        content.addView(sectionLabel("同步诊断"));
+        LinearLayout diag = card();
+        final QingYiApp appD = QingYiApp.get();
+        String timing = appD.lastSyncTiming();
+        String msg = appD.lastSyncMessage();
+        String diagSub = (timing.isEmpty() ? "暂无耗时记录" : timing) + (msg.isEmpty() ? "" : " · " + msg);
+        diag.addView(settingRow("最近一次同步详情", diagSub, R.drawable.ic_time, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showSyncDiag();
+            }
+        }));
+        content.addView(diag);
+
         // ===== 外观 =====
         content.addView(sectionLabel("外观"));
         LinearLayout theme = card();
@@ -237,7 +252,12 @@ public class SettingsPage {
         // ===== 关于 =====
         content.addView(sectionLabel("关于"));
         LinearLayout about = card();
-        about.addView(infoRow("版本", "轻驿 1.0.0（Android）"));
+        String verName = "1.5.0";
+        try {
+            verName = activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0).versionName;
+        } catch (Throwable ignored) {
+        }
+        about.addView(infoRow("版本", "轻驿 " + verName + "（Android）"));
         about.addView(divider());
         about.addView(infoRow("数据存储", "全部保存在本机 App 私有目录，不上传任何服务器"));
         about.addView(divider());
@@ -249,6 +269,32 @@ public class SettingsPage {
         demo.setGravity(Gravity.CENTER);
         demo.setPadding(0, Ui.dpi(activity, 16), 0, 0);
         content.addView(demo);
+    }
+
+    private void showSyncDiag() {
+        QingYiApp a = QingYiApp.get();
+        StringBuilder sb = new StringBuilder();
+        sb.append("状态：").append(a.isSyncing() ? "正在同步" : ("done".equals(a.syncState()) ? "已完成" : ("partial".equals(a.syncState()) ? "部分渠道失败" : "空闲"))).append("\n");
+        sb.append("上次同步：").append(a.lastSyncAt() == 0 ? "从未" : com.qingyi.express.ui.HomePage.relativeShortStatic(a.lastSyncAt())).append("\n");
+        sb.append("耗时：").append(a.lastSyncTiming().isEmpty() ? "—" : a.lastSyncTiming()).append("\n");
+        sb.append("结果：").append(a.lastSyncMessage().isEmpty() ? "—" : a.lastSyncMessage()).append("\n");
+        if (a.lastSyncError() != null && !a.lastSyncError().isEmpty()) sb.append("最近错误：").append(a.lastSyncError()).append("\n");
+        Config c = a.store.getConfig();
+        sb.append("\n已配置渠道：");
+        sb.append(c.cainiaoCookie.isEmpty() ? "" : " 菜鸟");
+        sb.append(c.fengchaoToken.isEmpty() ? "" : " 丰巢");
+        sb.append(c.pddCookie == null || c.pddCookie.isEmpty() ? "" : " 拼多多");
+        sb.append(c.jdCookie == null || c.jdCookie.isEmpty() ? "" : " 京东");
+        sb.append("\n数据源：");
+        if (!c.kuaidi100Key.isEmpty() && !c.kuaidi100Customer.isEmpty()) sb.append(" 快递100企业版");
+        if (!c.kdniaoId.isEmpty() && !c.kdniaoKey.isEmpty()) sb.append(" 快递鸟");
+        if (c.wanxiangKey != null && !c.wanxiangKey.isEmpty()) sb.append(" 万象数据");
+        if (c.publicEnabled) sb.append(" 快递100公共源");
+        new android.app.AlertDialog.Builder(activity)
+                .setTitle("同步诊断")
+                .setMessage(sb.toString())
+                .setPositiveButton("知道了", null)
+                .show();
     }
 
     // ---------- 弹窗编辑密钥 ----------

@@ -262,6 +262,24 @@ public class DetailPage {
         }), Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         content.addView(ops);
 
+        // ---- 手动标记已取件/已签收（兜底：渠道没给终态时用户可自己确认） ----
+        if (p.status != Status.DELIVERED && p.status != Status.RETURNED) {
+            LinearLayout doneRow = Ui.row(activity);
+            doneRow.setPadding(0, Ui.dpi(activity, 10), 0, 0);
+            TextView done = Ui.text(activity, "✓ 已取件 / 已签收（不再提醒）", 13, 0xFFFFFFFF, true);
+            done.setGravity(Gravity.CENTER);
+            done.setPadding(0, Ui.dpi(activity, 11), 0, Ui.dpi(activity, 11));
+            done.setBackground(Ui.rippleRound(Ui.jade(), Ui.dp(activity, 14)));
+            done.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    confirmPickedUp(p);
+                }
+            });
+            doneRow.addView(done, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            content.addView(doneRow);
+        }
+
         // ---- 联系快递 ----
         if (carrier != null && ((carrier.phone != null && !carrier.phone.isEmpty()) || (carrier.site != null && !carrier.site.isEmpty()))) {
             LinearLayout links = Ui.row(activity);
@@ -316,6 +334,24 @@ public class DetailPage {
 
         // ---- 时间线 ----
         content.addView(buildTimeline(p));
+    }
+
+    private void confirmPickedUp(final PackageItem p) {
+        new android.app.AlertDialog.Builder(activity)
+                .setTitle("标记为已取件 / 已签收？")
+                .setMessage("将清掉取件码并停止后续提醒，之后渠道同步也不会再把它拉回待取件。")
+                .setPositiveButton("确认", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        QingYiApp.get().store.markPickedUp(p.trackingNumber, "已手动确认取件");
+                        QingYiApp.get().notifyDataChanged();
+                        Toast.makeText(activity, "已标记为已签收", Toast.LENGTH_SHORT).show();
+                        rebuild();
+                        host.refreshHome();
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     private View buildPickupCard(final PackageItem p) {

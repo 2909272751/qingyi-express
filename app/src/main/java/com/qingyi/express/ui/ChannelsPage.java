@@ -136,27 +136,39 @@ public class ChannelsPage {
         boolean taobao = !cfg.cainiaoCookie.isEmpty();
         LinearLayout c1 = card();
         c1.addView(channelHeader("菜鸟 / 淘宝（手机号登录）", "手机号 + 短信验证码登录菜鸟账号，按手机号同步名下全部包裹、驿站与取件码", R.drawable.ic_qr, taobao ? "已登录" + (cfg.cainiaoAccount.isEmpty() ? "" : " · " + cfg.cainiaoAccount) : "未登录", taobao));
-        c1.addView(buttonRow(taobao ? "重新登录" : "登录菜鸟 / 淘宝", Ui.jade(), new View.OnClickListener() {
+        c1.addView(syncInfoRow(taobao, "菜鸟"));
+        LinearLayout c1Btns = Ui.row(activity);
+        c1Btns.addView(button(taobao ? "重新登录" : "登录菜鸟 / 淘宝", taobao ? Ui.jadeSoft() : Ui.jade(), taobao ? Ui.jade() : 0xFFFFFFFF, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 host.openTaobaoLogin();
             }
-        }));
+        }), Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        if (taobao) {
+            c1Btns.addView(button("立即同步", Ui.jade(), new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    syncAllFromChannels();
+                }
+            }), Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        }
+        c1.addView(c1Btns);
         content.addView(c1);
 
         // 2) 丰巢
         boolean fc = !cfg.fengchaoToken.isEmpty();
         LinearLayout c2 = card();
         c2.addView(channelHeader("丰巢快递柜", "手机号 + 短信验证码登录，查在柜件与真实取件码", R.drawable.ic_store, fc ? "已登录 · " + maskMobile(cfg.fengchaoMobile) : "未登录", fc));
+        c2.addView(syncInfoRow(fc, "丰巢"));
         LinearLayout fcBtns = Ui.row(activity);
-        fcBtns.addView(button("获取验证码登录", Ui.jade(), new View.OnClickListener() {
+        fcBtns.addView(button(fc ? "重新登录" : "获取验证码登录", fc ? Ui.jadeSoft() : Ui.jade(), fc ? Ui.jade() : 0xFFFFFFFF, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 showFengchaoDialog();
             }
         }), Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         if (fc) {
-            fcBtns.addView(button("立即同步在柜件", Ui.jadeSoft(), Ui.jade(), new View.OnClickListener() {
+            fcBtns.addView(button("立即同步在柜件", Ui.jade(), new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
                     syncFengchao();
@@ -166,30 +178,43 @@ public class ChannelsPage {
         c2.addView(fcBtns);
         content.addView(c2);
 
-        // 4) 京东
+        // 3) 京东
         LinearLayout c4 = card();
-        c4.addView(channelHeader("京东", "电脑版登录页（App 扫码 / 密码 / 短信，不挤掉手机），从「我的订单」提取运单号、取件码与商品图", R.drawable.ic_package, cfg.jdEnabled ? "已启用" : "已关闭", cfg.jdEnabled));
-        c4.addView(buttonRow("登录京东（电脑版）并同步订单", Ui.jade(), new View.OnClickListener() {
+        boolean jd = cfg.jdEnabled && cfg.jdCookie != null && !cfg.jdCookie.isEmpty();
+        c4.addView(channelHeader("京东", "电脑版登录页（App 扫码 / 密码 / 短信，不挤掉手机），从「我的订单」提取运单号、取件码与商品图", R.drawable.ic_package, jd ? "已登录" : (cfg.jdEnabled ? "未登录" : "未启用"), jd));
+        c4.addView(syncInfoRow(jd, "京东"));
+        LinearLayout jdBtns = Ui.row(activity);
+        jdBtns.addView(button(jd ? "重新登录京东" : "登录京东（电脑版）", jd ? Ui.jadeSoft() : Ui.jade(), jd ? Ui.jade() : 0xFFFFFFFF, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 openOverlay("jd");
             }
-        }));
+        }), Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        if (jd) {
+            jdBtns.addView(button("立即同步京东", Ui.jade(), new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    syncJd();
+                }
+            }), Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        }
+        c4.addView(jdBtns);
         content.addView(c4);
 
-        // 5) 拼多多
+        // 4) 拼多多
         LinearLayout c5 = card();
         boolean pdd = cfg.pddCookie != null && !cfg.pddCookie.isEmpty();
         c5.addView(channelHeader("拼多多", "用手机拼多多 App 扫码登录（不挤掉手机 App），同步订单运单号、取件码与商品图", R.drawable.ic_package, pdd ? "已登录" : "未登录", pdd));
+        c5.addView(syncInfoRow(pdd, "拼多多"));
         LinearLayout pddBtns = Ui.row(activity);
-        pddBtns.addView(button(pdd ? "重新扫码登录" : "扫码登录拼多多", Ui.jade(), new View.OnClickListener() {
+        pddBtns.addView(button(pdd ? "重新扫码登录" : "扫码登录拼多多", pdd ? Ui.jadeSoft() : Ui.jade(), pdd ? Ui.jade() : 0xFFFFFFFF, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 openOverlay("pdd");
             }
         }), Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         if (pdd) {
-            pddBtns.addView(button("立即同步拼多多", Ui.jadeSoft(), Ui.jade(), new View.OnClickListener() {
+            pddBtns.addView(button("立即同步拼多多", Ui.jade(), new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
                     syncPdd();
@@ -207,6 +232,72 @@ public class ChannelsPage {
         t6.setLineSpacing(0, 1.25f);
         c6.addView(t6);
         content.addView(c6);
+    }
+
+    /** 渠道卡片里的一行"上次同步"信息 */
+    private View syncInfoRow(boolean loggedIn, String channelName) {
+        QingYiApp app = QingYiApp.get();
+        String text;
+        int color = Ui.ink3();
+        if (!loggedIn) {
+            text = "登录后自动同步";
+        } else if (app.isSyncing()) {
+            text = "正在同步…";
+            color = Ui.jade();
+        } else if (app.lastSyncAt() > 0) {
+            text = "上次同步：" + com.qingyi.express.ui.HomePage.relativeShortStatic(app.lastSyncAt());
+            if (!app.lastSyncOk() && app.lastSyncError() != null && !app.lastSyncError().isEmpty()) {
+                text += " · 部分渠道失败";
+                color = Ui.seal();
+            }
+        } else {
+            text = "尚未同步，点「立即同步」";
+        }
+        TextView tv = Ui.text(activity, text, 11.5f, color, false);
+        tv.setPadding(0, Ui.dpi(activity, 6), 0, 0);
+        return tv;
+    }
+
+    private void syncAllFromChannels() {
+        Toast.makeText(activity, "正在同步…", Toast.LENGTH_SHORT).show();
+        QingYiApp.get().syncAll(new QingYiApp.Callback<String>() {
+            @Override
+            public void onDone(String result, String error) {
+                Toast.makeText(activity, result == null ? (error == null ? "同步完成" : error) : result, Toast.LENGTH_SHORT).show();
+                rebuild();
+            }
+        });
+    }
+
+    /** 京东订单接口带动态签名，同步需借内置浏览器打开订单页提取（不清 Cookie，直接进订单页） */
+    private void syncJd() {
+        openOverlay("jdsync");
+    }
+
+    private String jdCookieHeader() {
+        Mtop.CookieJar jar = new Mtop.CookieJar();
+        try {
+            CookieManager cm = CookieManager.getInstance();
+            cm.flush();
+            for (String host : new String[]{"https://www.jd.com", "https://order.jd.com", "https://passport.jd.com", "https://home.jd.com"}) {
+                String c = cm.getCookie(host);
+                if (c != null && !c.isEmpty()) jar.load(c);
+            }
+        } catch (Throwable ignored) {
+        }
+        return jar.toHeader();
+    }
+
+    private void saveJdCookie() {
+        try {
+            String cookie = jdCookieHeader();
+            if (cookie == null || cookie.isEmpty()) return;
+            Config cfg = QingYiApp.get().store.getConfig();
+            cfg.jdCookie = cookie;
+            cfg.jdEnabled = true;
+            QingYiApp.get().store.saveConfig(cfg);
+        } catch (Throwable ignored) {
+        }
     }
 
     private View hint(String text) {
@@ -485,7 +576,7 @@ public class ChannelsPage {
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 if (url == null) return;
-                if ("jd".equals(overlayMode)) {
+                if ("jd".equals(overlayMode) || "jdsync".equals(overlayMode)) {
                     if (url.contains("passport.jd.com") || url.contains("plogin.m.jd.com")) {
                         overlayStatus.setText("请登录京东账号（扫码 / 密码 / 短信）");
                     } else if (url.contains("order.jd.com") || url.contains("wqs.jd.com") || url.contains("home.jd.com") || url.contains("jd.com/center")) {
@@ -496,7 +587,7 @@ public class ChannelsPage {
                             public void run() {
                                 runJdPcSteps();
                             }
-                        }, 1800);
+                        }, 1200);
                     }
                 } else if ("pdd".equals(overlayMode)) {
                     if (url.contains("yangkeduo.com") && !url.contains("login")) {
@@ -546,6 +637,15 @@ public class ChannelsPage {
         handler.removeCallbacksAndMessages(null);
         overlay.setVisibility(View.VISIBLE);
         webView.setVisibility(View.VISIBLE);
+        if ("jdsync".equals(mode)) {
+            overlayStatus.setText("正在同步京东订单…");
+            overlayAction.setText("完成并同步");
+            webView.getSettings().setUserAgentString(OrderHarvester.JD_PC_UA);
+            webView.getSettings().setUseWideViewPort(false);
+            webView.getSettings().setLoadWithOverviewMode(false);
+            webView.loadUrl(OrderHarvester.JD_PC_ORDERS);
+            return;
+        }
         if ("jd".equals(mode)) {
             overlayStatus.setText("京东电脑版登录");
             overlayAction.setText("完成并同步");
@@ -611,7 +711,7 @@ public class ChannelsPage {
     }
 
     private void onOverlayAction() {
-        if ("jd".equals(overlayMode)) {
+        if ("jd".equals(overlayMode) || "jdsync".equals(overlayMode)) {
             overlayStatus.setText("正在提取京东订单…");
             webView.loadUrl(OrderHarvester.JD_PC_ORDERS);
         } else if ("pdd".equals(overlayMode)) {
@@ -698,7 +798,7 @@ public class ChannelsPage {
     // ----- 京东电脑版 -----
 
     private void runJdPcSteps() {
-        if (!"jd".equals(overlayMode)) return;
+        if (!"jd".equals(overlayMode) && !"jdsync".equals(overlayMode)) return;
         if (step == 0) {
             step = 1;
             webView.evaluateJavascript(OrderHarvester.SCROLL_BOTTOM, null);
@@ -798,9 +898,16 @@ public class ChannelsPage {
             Toast.makeText(activity, "没有提取到订单，请确认已登录并打开订单列表", Toast.LENGTH_LONG).show();
             return;
         }
+        if ("jd".equals(channelId)) saveJdCookie();
         int n = QingYiApp.get().applyHarvestedOrders(channelId, channelLabel, items);
         Toast.makeText(activity, channelLabel + " 提取到 " + n + " 条订单", Toast.LENGTH_SHORT).show();
-        closeOverlay();
-        rebuild();
+        overlayStatus.setText("已同步 " + n + " 条，正在返回…");
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                closeOverlay();
+                rebuild();
+            }
+        }, 900);
     }
 }

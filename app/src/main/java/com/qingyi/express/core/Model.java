@@ -304,6 +304,7 @@ public final class Model {
         public String fengchaoUauth = "";
         // 京东 / 拼多多（应用内 WebView 登录后从订单页提取）
         public boolean jdEnabled = true;
+        public String jdCookie = "";          // 京东电脑版登录后的 Cookie（用于订单页同步）
         public boolean pddEnabled = true;
         public String pddCookie = "";      // 拼多多登录 Cookie（PDDAccessToken + pdd_user_id）
         public String pddAccount = "";
@@ -332,6 +333,7 @@ public final class Model {
             m.put("fengchaoFlag", fengchaoFlag);
             m.put("fengchaoUauth", fengchaoUauth);
             m.put("jdEnabled", jdEnabled);
+            m.put("jdCookie", jdCookie);
             m.put("pddEnabled", pddEnabled);
             m.put("pddCookie", pddCookie);
             m.put("pddAccount", pddAccount);
@@ -363,6 +365,7 @@ public final class Model {
             c.fengchaoFlag = Json.str(m, "fengchaoFlag");
             c.fengchaoUauth = Json.str(m, "fengchaoUauth");
             c.jdEnabled = Json.bool(m, "jdEnabled", true);
+            c.jdCookie = Json.str(m, "jdCookie");
             c.pddEnabled = Json.bool(m, "pddEnabled", true);
             c.pddCookie = Json.str(m, "pddCookie");
             c.pddAccount = Json.str(m, "pddAccount");
