@@ -86,7 +86,6 @@ public class LogisticsNotificationListener extends NotificationListenerService {
         if (app == null) return;
         Config cfg = app.store.getConfig();
         if (!cfg.captureNotifications) return;
-
         Notification n = sbn.getNotification();
         if (n == null) return;
         Bundle extras = n.extras;

@@ -70,7 +70,7 @@ public final class QingYiApp extends Application {
     /** 共享同步线程池（最多 4 线程，懒加载）：避免每次同步/轨迹刷新都新建线程池 */
     private synchronized ExecutorService syncPool() {
         if (syncPool == null) {
-            syncPool = Executors.newFixedThreadPool(4);
+            syncPool = Executors.newFixedThreadPool(3);
         }
         return syncPool;
     }
@@ -81,7 +81,7 @@ public final class QingYiApp extends Application {
         instance = this;
         main = new Handler(Looper.getMainLooper());
         io = Executors.newSingleThreadExecutor();
-        net = Executors.newFixedThreadPool(6);
+        net = Executors.newFixedThreadPool(4);
         store = new Store(new File(getFilesDir(), "qingyi"));
         store.load();
         store.setAlertSink(new Store.AlertSink() {
@@ -911,12 +911,6 @@ public final class QingYiApp extends Application {
                 }, "track-refresh");
                 trackThread.setDaemon(true);
                 trackThread.start();
-    }
-
-    private static String progressText(StringBuilder sb, String line) {
-        if (sb.length() > 0) sb.append(" · ");
-        sb.append(line);
-        return sb.toString();
     }
 
     /** 前台状态：由 MainActivity onResume/onPause 维护；切到后台后不再发起新的轨迹刷新（不驻留后台） */

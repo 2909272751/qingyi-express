@@ -441,6 +441,20 @@ public final class CoreSelfTest {
             // 新渠道包裹必须写入 channel，否则"已取走"自动检测会跳过它
             eq(store6.byNumber("SF9999999999999").channel, "cainiao", "store: new channel package gets channel id");
             eq(PddClient.fetchStationCodes("") == null, true, "pdd: station api failure returns null not empty map");
+            // 用户删除过的包裹（hidden）不能被轨迹刷新/再次捕获复活
+            Store sh = new Store(new File(dir, "hidden"));
+            sh.load();
+            PackageItem hp = new PackageItem();
+            hp.trackingNumber = "SF1111111111111"; hp.carrierName = "顺丰速运"; hp.status = Status.IN_TRANSIT; hp.fromCainiao = true; hp.channel = "cainiao";
+            sh.upsertFromChannel(hp, "cainiao", "菜鸟账号");
+            sh.delete(sh.byNumber("SF1111111111111").id);
+            eq(sh.byNumber("SF1111111111111").hidden, true, "store: delete marks hidden");
+            TrackAggregator.Aggregated tr = new TrackAggregator.Aggregated();
+            tr.ok = true; tr.trackingNumber = "SF1111111111111"; tr.carrierName = "顺丰速运"; tr.carrierCode = "shunfeng"; tr.status = Status.OUT_FOR_DELIVERY;
+            tr.events.add(new TrackEvent("2026-12-31 10:00:00", "快件正在派送中", null));
+            sh.upsertFromTrack(tr, "", "", "", "");
+            eq(sh.byNumber("SF1111111111111").hidden, true, "store: track refresh does not resurrect hidden package");
+            check(sh.visiblePackages().isEmpty(), "store: hidden package not visible after refresh");
             // 驿站接口失败保护：pdsOk=false / listComplete=false 时不应判已取件
             CainiaoClient.SyncResult sr = new CainiaoClient.SyncResult();
             sr.ok = true; sr.pdsOk = false; sr.listComplete = true;

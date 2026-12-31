@@ -186,11 +186,20 @@ public class HomePage {
 
             @Override
             public void afterTextChanged(Editable s) {
-                String t = s == null ? "" : s.toString().trim();
-                if (!t.equals(query)) {
-                    query = t;
-                    rebuild();
-                }
+                final String t = s == null ? "" : s.toString().trim();
+                if (t.equals(query)) return;
+                // 输入防抖 220ms：连续打字不每个字符都重排整个列表
+                search.removeCallbacks(searchDebounce);
+                searchDebounce = new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!t.equals(query)) {
+                            query = t;
+                            rebuild();
+                        }
+                    }
+                };
+                search.postDelayed(searchDebounce, 220);
             }
         });
         bottom.addView(search, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
@@ -378,6 +387,7 @@ public class HomePage {
     }
 
     private String query = ""; // 搜索框输入的筛选关键字（空 = 不筛选）
+    private Runnable searchDebounce;
 
     private void rebuild() {
         QingYiApp app = QingYiApp.get();
@@ -400,6 +410,24 @@ public class HomePage {
         subView.setTextColor(syncing ? Ui.jade() : (!app.lastSyncOk() && app.lastSyncAt() > 0 ? Ui.seal() : Ui.ink3()));
         startSyncAnim(syncing);
 
+        // ---- 打开软件触发的首次同步：先显示占位，避免先展示旧缓存再突然变化 ----
+        if (app.isOpeningSync()) {
+            LinearLayout loading = Ui.column(activity);
+            loading.setGravity(Gravity.CENTER);
+            loading.setBackground(Ui.round(Ui.surface(), Ui.dp(activity, 18)));
+            loading.setPadding(Ui.dpi(activity, 20), Ui.dpi(activity, 36), Ui.dpi(activity, 20), Ui.dpi(activity, 36));
+            Ui.margins(loading, 0, Ui.dpi(activity, 10), 0, 0);
+            loading.addView(Icons.view(activity, R.drawable.ic_refresh, Ui.jade(), 26));
+            TextView lt = Ui.text(activity, "正在同步最新物流…", 13.5f, Ui.ink(), true);
+            lt.setPadding(0, Ui.dpi(activity, 10), 0, 0);
+            loading.addView(lt);
+            TextView ls = Ui.text(activity, "菜鸟 · 丰巢 · 拼多多 同时刷新，通常 1~2 秒", 11.5f, Ui.ink3(), false);
+            ls.setPadding(0, Ui.dpi(activity, 4), 0, 0);
+            loading.addView(ls);
+            content.addView(loading);
+            return;
+        }
+
         // ---- 配置引导：只在有未完成项时显示一行，全部完成后自动收起 ----
         View setup = buildCaptureCard(app, cfg);
         if (setup != null) content.addView(setup);
@@ -420,24 +448,6 @@ public class HomePage {
                 }
             }
             all = filtered;
-        }
-
-        // ---- 打开软件触发的首次同步：先显示占位，避免先展示旧缓存再突然变化 ----
-        if (app.isOpeningSync()) {
-            LinearLayout loading = Ui.column(activity);
-            loading.setGravity(Gravity.CENTER);
-            loading.setBackground(Ui.round(Ui.surface(), Ui.dp(activity, 18)));
-            loading.setPadding(Ui.dpi(activity, 20), Ui.dpi(activity, 36), Ui.dpi(activity, 20), Ui.dpi(activity, 36));
-            Ui.margins(loading, 0, Ui.dpi(activity, 10), 0, 0);
-            loading.addView(Icons.view(activity, R.drawable.ic_refresh, Ui.jade(), 26));
-            TextView lt = Ui.text(activity, "正在同步最新物流…", 13.5f, Ui.ink(), true);
-            lt.setPadding(0, Ui.dpi(activity, 10), 0, 0);
-            loading.addView(lt);
-            TextView ls = Ui.text(activity, "菜鸟 · 丰巢 · 拼多多 同时刷新，通常 1~2 秒", 11.5f, Ui.ink3(), false);
-            ls.setPadding(0, Ui.dpi(activity, 4), 0, 0);
-            loading.addView(ls);
-            content.addView(loading);
-            return;
         }
 
         // ---- 统计筛选（紧凑 chip 行，不再占 4 个大卡片） ----
@@ -606,37 +616,6 @@ public class HomePage {
         act.setBackground(Ui.rippleRound(Ui.surface(), Ui.dp(activity, 10)));
         act.setOnClickListener(click);
         card.addView(act);
-        return card;
-    }
-
-    private View stepChip(String label, boolean done, View.OnClickListener l) {
-        LinearLayout chip = Ui.row(activity);
-        chip.setGravity(Gravity.CENTER);
-        chip.setPadding(Ui.dpi(activity, 6), Ui.dpi(activity, 7), Ui.dpi(activity, 6), Ui.dpi(activity, 7));
-        chip.setBackground(Ui.rippleRound(done ? Ui.jadeSoft() : Ui.surface2(), Ui.dp(activity, 10)));
-        TextView tv = Ui.text(activity, (done ? "✓ " : "") + label, 11.5f, done ? Ui.jade() : Ui.ink2(), done);
-        chip.addView(tv);
-        chip.setOnClickListener(l);
-        return chip;
-    }
-
-    private View statCard(String label, int value, int color, final int f) {
-        LinearLayout card = Ui.column(activity);
-        card.setGravity(Gravity.CENTER);
-        card.setPadding(Ui.dpi(activity, 4), Ui.dpi(activity, 10), Ui.dpi(activity, 4), Ui.dpi(activity, 10));
-        card.setBackground(Ui.rippleRound(filter == f ? Ui.jadeSoft() : Ui.surface(), Ui.dp(activity, 14)));
-        TextView num = Ui.text(activity, String.valueOf(value), 20, color, true);
-        TextView lab = Ui.text(activity, label, 11.5f, Ui.ink2(), false);
-        lab.setPadding(0, Ui.dpi(activity, 2), 0, 0);
-        card.addView(num);
-        card.addView(lab);
-        card.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                // 再次点击同一统计卡片返回"全部"
-                setFilter(f == filter ? 3 : f);
-            }
-        });
         return card;
     }
 

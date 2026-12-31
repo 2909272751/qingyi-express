@@ -75,14 +75,6 @@ public final class OrderHarvester {
     public static final String PDD_ORDERS = "https://mobile.yangkeduo.com/orders.html";
     public static final String PDD_LOGIN = "https://mobile.yangkeduo.com/login.html";
 
-    public static final String PDD_DISCOVER = "(function(){var out=[],seen={};var as=[].slice.call(document.querySelectorAll('a[href*=\"order_sn\"],a[href*=\"order_detail\"]'));"
-            + "as.forEach(function(a){var m=(a.getAttribute('href')||'').match(/order_sn=([0-9]{6,}-?[0-9]{6,})/);if(!m)return;var id=m[1];if(seen[id])return;seen[id]=1;"
-            + "var card=a;for(var i=0;i<6&&card.parentElement;i++){card=card.parentElement;if((card.innerText||'').length>60)break;}"
-            + "var im=card.querySelector('img');var img=(im&&(im.getAttribute('data-src')||im.getAttribute('src')))||'';if(img.indexOf('//')===0)img='https:'+img;"
-            + "out.push({orderSn:id,text:(card.innerText||'').replace(/\\s+/g,' ').slice(0,400),image:img});});"
-            + "if(out.length===0){var body=(document.body.innerText||'');var re=/order_sn=([0-9]{6,}-?[0-9]{6,})/g,mm,html=document.documentElement.innerHTML;while((mm=re.exec(html))){if(!seen[mm[1]]){seen[mm[1]]=1;out.push({orderSn:mm[1],text:body.slice(0,200)});}}}"
-            + "return JSON.stringify({url:location.href,title:document.title,items:out,body:(document.body.innerText||'').slice(0,2000)});})()";
-
     /** 解析京东/拼多多订单页 JS 返回的 JSON，提取带运单号或取件码的订单 */
     public static List<PackageItem> parse(String channelId, String channelLabel, String raw) {
         List<PackageItem> out = new ArrayList<>();

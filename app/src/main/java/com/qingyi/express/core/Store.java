@@ -247,7 +247,7 @@ public final class Store {
         if (remark != null && !remark.isEmpty() && existing.remark.isEmpty()) existing.remark = remark;
         if (accountLabel != null && !accountLabel.isEmpty() && existing.accountLabel.isEmpty()) existing.accountLabel = accountLabel;
         existing.updatedAt = now;
-        existing.hidden = false;
+        // 注意：不要在这里把 hidden 清掉——用户删除过的包裹（hidden=true）被轨迹刷新重新拉回来会"复活"
         maybeAlert(existing, prev, existing.status, false);
         persistPackages();
         return existing;
@@ -369,7 +369,6 @@ public final class Store {
         if (newStatus != null && newStatus != Status.UNKNOWN) p.status = newStatus;
         applyParsed(p, parsed, rawText, now);
         p.updatedAt = now;
-        p.hidden = false;
         maybeAlert(p, prev, p.status, false);
         persistPackages();
         return p;
@@ -401,6 +400,7 @@ public final class Store {
     }
 
     private void maybeAlert(PackageItem p, Status prev, Status next, boolean isNew) {
+        if (p != null && p.hidden) return; // 用户删除过的包裹不再提醒
         if (prev == next || next == null) return;
         boolean interesting = next == Status.PICKED_UP || next == Status.OUT_FOR_DELIVERY || next == Status.PICKUP
                 || next == Status.DELIVERED || next == Status.EXCEPTION || next == Status.RETURNED;

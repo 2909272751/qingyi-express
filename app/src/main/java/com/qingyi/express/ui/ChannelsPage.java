@@ -905,37 +905,6 @@ public class ChannelsPage {
 
     // ----- 拼多多 -----
 
-    private void runPddSteps() {
-        if (!"pdd".equals(overlayMode)) return;
-        if (step == 0) {
-            step = 1;
-            webView.evaluateJavascript(OrderHarvester.SCROLL_BOTTOM, null);
-            handler.postDelayed(new Runnable() {
-                @Override
-                public void run() {
-                    runPddSteps();
-                }
-            }, 1500);
-        } else if (step == 1) {
-            step = 2;
-            webView.evaluateJavascript(OrderHarvester.SCROLL_BOTTOM, null);
-            handler.postDelayed(new Runnable() {
-                @Override
-                public void run() {
-                    runPddSteps();
-                }
-            }, 1500);
-        } else {
-            step = 0;
-            webView.evaluateJavascript(OrderHarvester.PDD_DISCOVER, new android.webkit.ValueCallback<String>() {
-                @Override
-                public void onReceiveValue(String value) {
-                    handleHarvestResult("pdd", "拼多多", value);
-                }
-            });
-        }
-    }
-
     /** evaluateJavascript 返回的是 JSON 字符串字面量（带引号），需要先解一次 */
     private String decodeJsValue(String jsValue) {
         String raw = jsValue;
@@ -947,12 +916,6 @@ public class ChannelsPage {
         } catch (Throwable ignored) {
         }
         return raw == null ? "" : raw;
-    }
-
-    private void handleHarvestResult(String channelId, String channelLabel, String jsValue) {
-        String raw = decodeJsValue(jsValue);
-        List<PackageItem> items = OrderHarvester.parse(channelId, channelLabel, raw);
-        handleHarvestItems(channelId, channelLabel, items);
     }
 
     private void handleHarvestItems(String channelId, String channelLabel, List<PackageItem> items) {

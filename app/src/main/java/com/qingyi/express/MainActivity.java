@@ -107,20 +107,22 @@ public class MainActivity extends Activity implements HomePage.Host, DetailPage.
     @Override
     protected void onResume() {
         super.onResume();
-        if ("home".equals(page) || "settings".equals(page)) refreshCurrent();
         // 只在前台工作：打开软件（回到前台）时立即刷新一次；切到后台后不再发起任何请求
         final QingYiApp app = QingYiApp.get();
         app.setForeground(true);
         com.qingyi.express.core.Model.Config cfg = app.store.getConfig();
-        if (!cfg.syncOnOpen) return;
         boolean anyChannel = !cfg.cainiaoCookie.isEmpty() || !cfg.fengchaoToken.isEmpty()
                 || !cfg.pddCookie.isEmpty();
         // 距上次同步超过 1 分钟才重新拉（避免从详情页返回首页等短暂切换就重复请求）
         long staleMs = 60 * 1000L;
-        if (anyChannel && !app.isSyncing() && (app.lastSyncAt() == 0 || System.currentTimeMillis() - app.lastSyncAt() > staleMs)) {
+        boolean willSync = cfg.syncOnOpen && anyChannel && !app.isSyncing()
+                && (app.lastSyncAt() == 0 || System.currentTimeMillis() - app.lastSyncAt() > staleMs);
+        if (willSync) {
+            // 先启动打开同步（置 openingSync，首页首帧直接显示"正在同步"占位，不闪旧列表）
             // 打开软件触发的同步：等所有渠道都完成后一次性刷新界面，避免"先旧后新"的跳动
             app.syncAllOnOpen(null);
         }
+        if ("home".equals(page) || "settings".equals(page)) refreshCurrent();
     }
 
     @Override
