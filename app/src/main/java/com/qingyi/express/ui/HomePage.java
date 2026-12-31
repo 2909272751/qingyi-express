@@ -53,7 +53,8 @@ public class HomePage {
     private final FrameLayout root;
     private final ScrollView scroll;
     private final LinearLayout content;
-    private int filter = 3; // 0 在途 1 待取件 2 已签收 3 全部（默认）
+    private static final int FILTER_DEFAULT = 5; // 首页默认：只看待办（待取件 + 在途/派送），已签收/退回收在分类里
+    private int filter = FILTER_DEFAULT; // 0 在途 1 待取件 2 已签收 4 异常 5 默认待办
     private final EditText search;
     private TextView subView;
     private android.widget.ImageView syncIconView;
@@ -467,33 +468,40 @@ public class HomePage {
         if (exception > 0) chips.addView(filterChip("异常 " + exception, 4, Ui.seal()), Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         content.addView(chips);
 
-        // ---- 待取件分组（按驿站汇总）：全部/在途/待取件视图下都置顶展示 ----
+        // 搜索时：默认视图跨全部分类匹配（已签收也能搜到），平铺为「搜索结果」；其余分类仍在各自分类内搜索
+        final boolean searchAll = !q.isEmpty() && filter == FILTER_DEFAULT;
+
+        // ---- 待取件分组（按驿站汇总）：默认/在途/待取件视图下都置顶展示 ----
         List<PackageItem> pickups = new ArrayList<>();
         for (PackageItem p : all) if (p.status == Status.PICKUP && !p.archived) pickups.add(p);
-        boolean showPickupGroup = pickup > 0 && (filter == 3 || filter == 0 || filter == 1);
+        boolean showPickupGroup = pickup > 0 && !searchAll && (filter == FILTER_DEFAULT || filter == 0 || filter == 1);
         if (showPickupGroup) {
             content.addView(sectionTitle("待取件 " + pickups.size() + " 件 · 按驿站汇总"));
             content.addView(buildPickupGroup(pickups));
         }
 
-        // ---- 在途 / 已签收 / 异常 / 全部 ----
+        // ---- 在途 / 已签收 / 异常 / 默认待办 ----
         List<PackageItem> list = new ArrayList<>();
         for (PackageItem p : all) {
             if (p.archived) continue;
-            if (filter == 1) continue; // 待取件已在上方按驿站分组展示
-            if (filter == 2 && p.status != Status.DELIVERED) continue;
-            if (filter == 0 && (p.status == Status.DELIVERED || p.status == Status.RETURNED || p.status == Status.PICKUP)) continue;
-            if (filter == 3 && p.status == Status.PICKUP) continue; // 全部视图下待取件已在上方分组
-            if (filter == 4 && p.status != Status.EXCEPTION && p.status != Status.RETURNED) continue;
+            if (!searchAll) {
+                if (filter == 1) continue; // 待取件已在上方按驿站分组展示
+                if (filter == 2 && p.status != Status.DELIVERED) continue;
+                if (filter == 0 && (p.status == Status.DELIVERED || p.status == Status.RETURNED || p.status == Status.PICKUP)) continue;
+                // 默认视图只留在途/派送：已签收、退回、异常、待取件不再以「其它包裹」堆在首页（异常由红色 chip 提示）
+                if (filter == FILTER_DEFAULT && (p.status == Status.DELIVERED || p.status == Status.RETURNED
+                        || p.status == Status.PICKUP || p.status == Status.EXCEPTION)) continue;
+                if (filter == 4 && p.status != Status.EXCEPTION && p.status != Status.RETURNED) continue;
+            }
             list.add(p);
         }
         sortPackages(list);
         String title;
-        if (filter == 0) title = "在途与派送 " + list.size() + " 件";
+        if (searchAll) title = list.isEmpty() ? "" : "搜索结果 " + list.size() + " 件";
+        else if (filter == 0 || filter == FILTER_DEFAULT) title = list.isEmpty() ? "" : "在途与派送 " + list.size() + " 件";
         else if (filter == 1) title = showPickupGroup ? "" : "待取件 " + list.size() + " 件";
         else if (filter == 2) title = "已签收 " + list.size() + " 件";
-        else if (filter == 4) title = "异常 / 退回 " + list.size() + " 件";
-        else title = list.isEmpty() ? "" : "其它包裹 " + list.size() + " 件";
+        else title = "异常 / 退回 " + list.size() + " 件";
         if (!title.isEmpty()) content.addView(sectionTitle(title));
 
         if (list.isEmpty() && !showPickupGroup) {
@@ -555,7 +563,7 @@ public class HomePage {
         tv.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                setFilter(filter == f ? 3 : f);
+                setFilter(filter == f ? FILTER_DEFAULT : f);
             }
         });
         return tv;
@@ -884,7 +892,7 @@ public class HomePage {
         TextView t = Ui.text(activity, customHint != null ? customHint : (noPackages ? "还没有包裹" : "这个分类下没有包裹"), 15, Ui.ink(), true);
         t.setPadding(0, Ui.dpi(activity, 14), 0, 0);
         box.addView(t);
-        TextView h = Ui.text(activity, customHint != null ? "换个关键字试试" : (noPackages ? "登录后自动同步名下包裹，或让通知/短信自动识别入库" : "切换上方分类查看其它包裹。"), 12.5f, Ui.ink2(), false);
+        TextView h = Ui.text(activity, customHint != null ? "换个关键字试试" : (noPackages ? "登录后自动同步名下包裹，或让通知/短信自动识别入库" : "切换上方分类查看已签收等包裹。"), 12.5f, Ui.ink2(), false);
         h.setGravity(Gravity.CENTER);
         h.setPadding(0, Ui.dpi(activity, 6), 0, 0);
         box.addView(h);
