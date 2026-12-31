@@ -271,6 +271,10 @@ public final class Store {
             incoming.id = UUID.randomUUID().toString();
             if (incoming.createdAt.isEmpty()) incoming.createdAt = now;
             if (incoming.updatedAt.isEmpty()) incoming.updatedAt = now;
+            // 新包裹也要写入渠道标记，否则后续"已取走"自动检测会跳过它（channel 为空）
+            if (channelId != null && !channelId.isEmpty()) incoming.channel = channelId;
+            incoming.fromCainiao = true;
+            if (incoming.sourceLabel.isEmpty()) incoming.sourceLabel = channelLabel == null ? "" : channelLabel;
             packages.put(key(incoming.trackingNumber), incoming);
             maybeAlert(incoming, Status.UNKNOWN, incoming.status, true);
             persistPackages();
@@ -465,7 +469,7 @@ public final class Store {
             changed = true;
         }
         if (changed) {
-            p.updatedAt = nowIso();
+            // 注意：不要改 updatedAt —— 首页按 updatedAt 倒序排序，异步补商品图/标题会触发 1~2 秒后列表重排跳动
             persistPackages();
         }
     }

@@ -422,6 +422,24 @@ public class HomePage {
             all = filtered;
         }
 
+        // ---- 打开软件触发的首次同步：先显示占位，避免先展示旧缓存再突然变化 ----
+        if (app.isOpeningSync()) {
+            LinearLayout loading = Ui.column(activity);
+            loading.setGravity(Gravity.CENTER);
+            loading.setBackground(Ui.round(Ui.surface(), Ui.dp(activity, 18)));
+            loading.setPadding(Ui.dpi(activity, 20), Ui.dpi(activity, 36), Ui.dpi(activity, 20), Ui.dpi(activity, 36));
+            Ui.margins(loading, 0, Ui.dpi(activity, 10), 0, 0);
+            loading.addView(Icons.view(activity, R.drawable.ic_refresh, Ui.jade(), 26));
+            TextView lt = Ui.text(activity, "正在同步最新物流…", 13.5f, Ui.ink(), true);
+            lt.setPadding(0, Ui.dpi(activity, 10), 0, 0);
+            loading.addView(lt);
+            TextView ls = Ui.text(activity, "菜鸟 · 丰巢 · 拼多多 同时刷新，通常 1~2 秒", 11.5f, Ui.ink3(), false);
+            ls.setPadding(0, Ui.dpi(activity, 4), 0, 0);
+            loading.addView(ls);
+            content.addView(loading);
+            return;
+        }
+
         // ---- 统计筛选（紧凑 chip 行，不再占 4 个大卡片） ----
         int pickup = 0, transit = 0, delivered = 0, exception = 0;
         for (PackageItem p : all) {

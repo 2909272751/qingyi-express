@@ -160,6 +160,7 @@ public final class CainiaoClient {
             it.source = "cainiao";
             it.sourceLabel = "菜鸟账号";
             it.fromCainiao = true;
+            it.channel = "cainiao";
             it.accountLabel = accountLabel;
             it.stationName = st.station;
             it.stationPhone = st.tel;
@@ -218,6 +219,7 @@ public final class CainiaoClient {
         it.source = "cainiao";
         it.sourceLabel = "菜鸟账号";
         it.fromCainiao = true;
+        it.channel = "cainiao";
         it.accountLabel = account;
         // 商品标题与图片（packageItem[].itemTitle + itemPic 等；兼容 guoguoBizPackInfoList 嵌套与 feature 推荐标题）
         applyGoods(p, it);

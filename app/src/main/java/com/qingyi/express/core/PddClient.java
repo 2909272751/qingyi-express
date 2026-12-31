@@ -187,10 +187,14 @@ public final class PddClient {
         return null;
     }
 
-    /** 拉取拼多多驿站取件码（可选增强，失败不影响订单列表） */
+    /**
+     * 拉取拼多多驿站取件码（可选增强，失败不影响订单列表）。
+     * 失败返回 null（而不是空 map）：调用方据此区分"驿站接口不可用"与"驿站里确实没有件"，
+     * 避免接口失败时把待取件误判成已取走。
+     */
     public static Map<String, String[]> fetchStationCodes(String cookie) {
         Map<String, String[]> out = new LinkedHashMap<>();
-        if (!hasLogin(cookie)) return out;
+        if (!hasLogin(cookie)) return null;
         try {
             String token = cookieValue(cookie, "PDDAccessToken");
             Map<String, String> h = new LinkedHashMap<>();
@@ -201,8 +205,9 @@ public final class PddClient {
             h.put("Cookie", cookie);
             String body = "{\"entry_source\":\"9\",\"dynamic_qrcode\":false,\"install_token\":\"\",\"dp_source\":\"\",\"redirect_app\":false}";
             Http.Response resp = Http.postJson(API_BASE + "/api/express_trackbox/station/package", h, body, 12000);
+            if (resp.code != 200) return null;
             Map<String, Object> root = Json.parseObject(resp.body);
-            if (!Json.bool(root, "success", false)) return out;
+            if (!Json.bool(root, "success", false)) return null;
             Map<String, Object> result = Json.map(root, "result");
             List<Object> groups = Json.list(result, "combine_list");
             if (groups.isEmpty()) groups = Json.list(result, "combineList");
@@ -223,7 +228,8 @@ public final class PddClient {
                     if (!code.isEmpty() || !st.isEmpty()) out.put(tracking, new String[]{code, st});
                 }
             }
-        } catch (IOException ignored) {
+        } catch (IOException e) {
+            return null;
         }
         return out;
     }

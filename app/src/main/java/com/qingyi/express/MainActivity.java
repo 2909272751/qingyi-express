@@ -118,7 +118,8 @@ public class MainActivity extends Activity implements HomePage.Host, DetailPage.
         // 距上次同步超过 1 分钟才重新拉（避免从详情页返回首页等短暂切换就重复请求）
         long staleMs = 60 * 1000L;
         if (anyChannel && !app.isSyncing() && (app.lastSyncAt() == 0 || System.currentTimeMillis() - app.lastSyncAt() > staleMs)) {
-            app.syncAll(null);
+            // 打开软件触发的同步：等所有渠道都完成后一次性刷新界面，避免"先旧后新"的跳动
+            app.syncAllOnOpen(null);
         }
     }
 

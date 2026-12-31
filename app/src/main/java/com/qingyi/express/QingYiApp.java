@@ -55,6 +55,8 @@ public final class QingYiApp extends Application {
     private volatile boolean lastSyncExpired;
     private volatile String syncState = "idle"; // idle / syncing / done / partial
     private volatile String lastSyncError = "";
+    /** 本次同步是否由"打开软件"触发：期间不逐个渠道刷新界面，等全部渠道完成一次性刷新，避免打开时列表跳动 */
+    private volatile boolean openingSync;
     private final List<Runnable> listeners = new ArrayList<>();
 
     public interface ChangeListener {
@@ -261,6 +263,11 @@ public final class QingYiApp extends Application {
         return syncState;
     }
 
+    /** 是否处于"打开软件"触发的首次同步中 */
+    public boolean isOpeningSync() {
+        return openingSync;
+    }
+
     public String lastSyncError() {
         return lastSyncError;
     }
@@ -349,7 +356,8 @@ public final class QingYiApp extends Application {
             public void run() {
                 try {
                     int n = enrichCainiaoGoods(cookie, packages);
-                    if (n > 0) notifyDataChanged();
+                    // 打开同步进行中不刷新（等全部渠道完成统一刷新），避免列表中途跳动
+                    if (n > 0 && !openingSync) notifyDataChanged();
                 } catch (Throwable ignored) {
                 }
             }
@@ -394,6 +402,8 @@ public final class QingYiApp extends Application {
         for (String n : res.seenInList) inList.add(n.toUpperCase());
         java.util.Set<String> pending = new java.util.HashSet<>();
         for (String n : res.stationPending) pending.add(n.toUpperCase());
+        // PDS 驿站列表里出现的包裹一律视为"仍在驿站/处理中"，不因状态字符串差异误判已取走
+        if (res.stations != null) for (String n : res.stations.keySet()) pending.add(n.toUpperCase());
         for (PackageItem p : store.visiblePackages()) {
             if (!p.fromCainiao) continue;
             if (!"cainiao".equals(p.channel)) continue;
@@ -564,13 +574,16 @@ public final class QingYiApp extends Application {
         if (!wr.ok) return -1;
         int n = applyFengchao(wr);
         // 在柜列表里消失的丰巢待取件 → 已被取走：置为已签收并清掉取件码
-        java.util.Set<String> nowIn = new java.util.HashSet<>();
-        for (FengchaoClient.Pick pick : wr.picks) nowIn.add(pick.expressId.toUpperCase());
-        for (PackageItem p : store.visiblePackages()) {
-            if (!"fengchao".equals(p.channel)) continue;
-            if (p.status != Status.PICKUP) continue;
-            if (nowIn.contains(p.trackingNumber.toUpperCase())) continue;
-            store.markPickedUp(p.trackingNumber, "已从丰巢取出");
+        // 仅当响应里确实带了 cabinets 数组时才判断，避免接口返回不完整数据时误标
+        if (wr.cabinetsPresent) {
+            java.util.Set<String> nowIn = new java.util.HashSet<>();
+            for (FengchaoClient.Pick pick : wr.picks) nowIn.add(pick.expressId.toUpperCase());
+            for (PackageItem p : store.visiblePackages()) {
+                if (!"fengchao".equals(p.channel)) continue;
+                if (p.status != Status.PICKUP) continue;
+                if (nowIn.contains(p.trackingNumber.toUpperCase())) continue;
+                store.markPickedUp(p.trackingNumber, "已从丰巢取出");
+            }
         }
         return n;
     }
@@ -615,13 +628,9 @@ public final class QingYiApp extends Application {
             return fr.expired ? -2 : -1;
         }
         // 驿站取件码（可选增强）：接口失败时不能据此判断"驿站里已没有该件"
-        Map<String, String[]> codes = new LinkedHashMap<>();
-        boolean stationOk = false;
-        try {
-            codes = PddClient.fetchStationCodes(cfg.pddCookie);
-            stationOk = true;
-        } catch (Exception ignored) {
-        }
+        Map<String, String[]> codes = PddClient.fetchStationCodes(cfg.pddCookie);
+        boolean stationOk = codes != null;
+        if (codes == null) codes = new LinkedHashMap<>();
         int n = 0;
         store.beginBatch();
         try {
@@ -731,17 +740,45 @@ public final class QingYiApp extends Application {
     }
 
     public void syncAll(final Callback<String> cb) {
+        syncAll(cb, false);
+    }
+
+    /** 打开软件触发的同步：不逐个渠道刷新，全部完成后再一次性刷新界面 */
+    public void syncAllOnOpen(final Callback<String> cb) {
+        syncAll(cb, true);
+    }
+
+    private void syncAll(final Callback<String> cb, final boolean fromOpen) {
         if (syncing) {
             if (cb != null) main.post(() -> cb.onDone(null, "正在同步中"));
             return;
         }
         syncing = true;
+        openingSync = fromOpen;
         syncState = "syncing";
         lastSyncError = "";
+        // 立即刷新一次让首页切到"正在同步"占位；打开触发的同步期间不再逐个渠道刷新，等全部完成统一刷新
         notifyDataChanged();
         net.execute(new Runnable() {
             @Override
             public void run() {
+                try {
+                runSyncAll(cb);
+                } catch (Throwable t) {
+                    syncing = false;
+                    openingSync = false;
+                    syncState = "done";
+                    lastSyncOk = false;
+                    lastSyncError = "同步异常：" + t.getClass().getSimpleName();
+                    lastSyncMessage = lastSyncError;
+                    notifyDataChanged();
+                    if (cb != null) main.post(() -> cb.onDone(lastSyncMessage, lastSyncMessage));
+                }
+            }
+        });
+    }
+
+    private void runSyncAll(final Callback<String> cb) {
                 final Config cfg = store.getConfig();
                 final boolean hasCainiao = cfg.cainiaoEnabled && !cfg.cainiaoCookie.isEmpty();
                 final boolean hasFengchao = cfg.fengchaoToken != null && !cfg.fengchaoToken.isEmpty();
@@ -765,7 +802,7 @@ public final class QingYiApp extends Application {
                                 } finally {
                                     store.endBatch();
                                 }
-                                notifyDataChanged();
+                                if (!openingSync) notifyDataChanged(); // 打开同步期间不逐个渠道刷新，等全部完成
                                 enrichCainiaoGoodsAsync(cfg.cainiaoCookie, res.packages);
                                 o.ok = true;
                                 o.message = "菜鸟 " + res.packages.size() + " 件";
@@ -788,7 +825,7 @@ public final class QingYiApp extends Application {
                         try {
                             int n = syncFengchaoNow();
                             if (n >= 0) {
-                                notifyDataChanged();
+                                if (!openingSync) notifyDataChanged();
                                 o.ok = true;
                                 o.message = "丰巢 " + n + " 件在柜";
                             }
@@ -806,7 +843,7 @@ public final class QingYiApp extends Application {
                         try {
                             int n = syncPddNow();
                             if (n >= 0) {
-                                notifyDataChanged();
+                                if (!openingSync) notifyDataChanged();
                                 o.ok = true;
                                 o.message = "拼多多 " + n + " 条";
                             }
@@ -855,6 +892,7 @@ public final class QingYiApp extends Application {
                 if (!errors.isEmpty() && !okAny) syncState = "partial";
                 markSynced();
                 syncing = false;
+                openingSync = false;
                 notifyDataChanged();
                 final String out = lastSyncMessage;
                 final boolean okFinal = okAny;
@@ -873,8 +911,6 @@ public final class QingYiApp extends Application {
                 }, "track-refresh");
                 trackThread.setDaemon(true);
                 trackThread.start();
-            }
-        });
     }
 
     private static String progressText(StringBuilder sb, String line) {

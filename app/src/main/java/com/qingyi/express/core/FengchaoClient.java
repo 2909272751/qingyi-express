@@ -66,6 +66,7 @@ public final class FengchaoClient {
     public static final class WaitPickResult {
         public boolean ok;
         public boolean expired;
+        public boolean cabinetsPresent; // 响应里确实带了 cabinets 数组（否则不能据此判断"柜里没件了"）
         public String error = "";
         public List<Pick> picks = new ArrayList<>();
     }
@@ -243,6 +244,7 @@ public final class FengchaoClient {
                 return out;
             }
             Map<String, Object> data = Json.map(j, "data");
+            out.cabinetsPresent = data.get("cabinets") instanceof List;
             for (Object co : Json.list(data, "cabinets")) {
                 Map<String, Object> cab = Json.obj(co);
                 String cabinetCode = Json.str(cab, "cabinetCode");

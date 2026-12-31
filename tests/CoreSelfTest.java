@@ -334,6 +334,8 @@ public final class CoreSelfTest {
             eq(StatusMapper.mapCainiaoStatus("TMS_SIGN"), Status.DELIVERED, "status: TMS_SIGN -> delivered");
             eq(StatusMapper.mapCainiaoStatus("PICKED_UP"), Status.DELIVERED, "status: PICKED_UP -> delivered");
             eq(StatusMapper.inferStatusFromText("包裹已取走，感谢使用"), Status.DELIVERED, "status: picked text -> delivered");
+        check(StatusMapper.inferStatusFromText("快件已到达驿站，驿站代收，请凭取件码领取，感谢使用") != Status.DELIVERED, "status: station 已代收 is not delivered");
+        eq(StatusMapper.inferStatusFromText("快件已到达驿站，驿站代收，请凭取件码领取，感谢使用"), Status.OUT_FOR_DELIVERY, "status: station 已代收 -> out_for_delivery/pickup side");
 
             // 4) Store：入库 + 提醒 + 持久化重载
             File dir = new File(".scratch/jvm-test-store-cainiao");
@@ -436,6 +438,9 @@ public final class CoreSelfTest {
             Store store6 = new Store(new File(dir, "batch"));
             store6.load();
             check(store6.byNumber("SF9999999999999") != null, "store: batch persisted after endBatch");
+            // 新渠道包裹必须写入 channel，否则"已取走"自动检测会跳过它
+            eq(store6.byNumber("SF9999999999999").channel, "cainiao", "store: new channel package gets channel id");
+            eq(PddClient.fetchStationCodes("") == null, true, "pdd: station api failure returns null not empty map");
             // 驿站接口失败保护：pdsOk=false / listComplete=false 时不应判已取件
             CainiaoClient.SyncResult sr = new CainiaoClient.SyncResult();
             sr.ok = true; sr.pdsOk = false; sr.listComplete = true;
