@@ -247,6 +247,11 @@ public class MainActivity extends Activity implements HomePage.Host, DetailPage.
 
     @Override
     public void closeLogin(boolean synced) {
+        // 关闭即销毁登录页：下次再点登录会重新加载，拿到新的二维码（旧二维码几分钟就过期）
+        if (loginPage != null) {
+            loginPage.destroy();
+            loginPage = null;
+        }
         show("home");
     }
 

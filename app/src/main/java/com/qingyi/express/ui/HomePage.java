@@ -580,7 +580,7 @@ public class HomePage {
         String action;
         View.OnClickListener click;
         if (!loggedIn) {
-            text = "用手机号 + 短信登录菜鸟账号，自动同步名下全部包裹";
+            text = "登录菜鸟 / 淘宝（手机淘宝扫码，或短信验证码），自动同步名下全部包裹";
             action = "去登录";
             click = new View.OnClickListener() {
                 @Override
@@ -897,7 +897,7 @@ public class HomePage {
         h.setPadding(0, Ui.dpi(activity, 6), 0, 0);
         box.addView(h);
         if (noPackages) {
-            TextView login = Ui.text(activity, "登录菜鸟 / 淘宝（手机号 + 短信）", 13, 0xFFFFFFFF, true);
+            TextView login = Ui.text(activity, "登录菜鸟 / 淘宝（扫码 / 短信）", 13, 0xFFFFFFFF, true);
             login.setGravity(Gravity.CENTER);
             login.setPadding(Ui.dpi(activity, 18), Ui.dpi(activity, 10), Ui.dpi(activity, 18), Ui.dpi(activity, 10));
             login.setBackground(Ui.rippleRound(Ui.jade(), Ui.dp(activity, 12)));
